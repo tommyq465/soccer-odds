@@ -50,7 +50,7 @@ itself on a schedule and is shown on a simple website. This is a university Appl
 - Never use historical-odds endpoints (10x cost). History comes from football-data.co.uk.
 
 ## Stack
-- Python 3.11+, `pyproject.toml`, `pytest`, `ruff`
+- Python 3.11+, `pyproject.toml` (build backend `hatchling`), `pytest`, `ruff`
 - pandas, numpy, scipy, requests, SQLAlchemy 2.x, pydantic, python-dotenv, soccerdata, penaltyblog,
   playwright, pyyaml, anthropic, streamlit
 - Database: SQLite (`data/odds.db`) locally; Supabase Postgres (free tier) in production via `DATABASE_URL`
@@ -104,6 +104,7 @@ tests/  reports/  docs/  .github/workflows/
 
 ## Workflow
 - Build in the phase order in PROMPTS.md. Finish and test one phase before starting the next.
+- At the start of every phase, read `docs/TODO.md` and handle any items due in that phase.
 - Every ingest job is idempotent (upsert), has `--dry-run`, and logs row counts.
 - Run `pytest` and `ruff check` before saying a phase is done.
 - Subagents: use `leakage-auditor` after changes to features/, models/ or backtest/; use `data-validator` after

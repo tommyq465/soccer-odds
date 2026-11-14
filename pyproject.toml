@@ -1,0 +1,46 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "oddsmaker"
+version = "0.1.0"
+description = "Soccer fair-odds maker for 3-way moneylines in the top five European leagues."
+readme = "CLAUDE.md"
+requires-python = ">=3.11"
+dependencies = [
+    "pandas",
+    "numpy",
+    "scipy",
+    "requests",
+    "sqlalchemy>=2.0",
+    "pydantic>=2",
+    "python-dotenv",
+    "soccerdata",
+    "penaltyblog",
+    "playwright",
+    "pyyaml",
+    "anthropic",
+    "streamlit",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff"]
+
+[project.scripts]
+oddsmaker-init-db = "oddsmaker.db.schema:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/oddsmaker"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

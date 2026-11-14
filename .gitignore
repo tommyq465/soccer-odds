@@ -1,0 +1,30 @@
+# Secrets
+.env
+.streamlit/secrets.toml
+.claude/settings.local.json
+
+# Local data and caches
+data/
+*.db
+*.db-journal
+.cache/
+cache/
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

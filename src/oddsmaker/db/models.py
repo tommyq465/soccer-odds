@@ -1,0 +1,167 @@
+"""SQLAlchemy models for the core tables in CLAUDE.md.
+
+Odds are stored as decimal odds. All datetimes are stored and returned as timezone-aware UTC.
+History tables (odds_snapshots, predictions, injuries) are append-only.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    TypeDecorator,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+class UTCDateTime(TypeDecorator):
+    """Stores datetimes as UTC; returns tz-aware UTC (SQLite drops tzinfo otherwise)."""
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            raise ValueError("naive datetime; pass a timezone-aware UTC datetime")
+        return value.astimezone(UTC)
+
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+ODDS_KINDS = ("opening", "pre_close", "live", "closing")
+
+
+class Team(Base):
+    __tablename__ = "teams"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)  # canonical slug
+    name: Mapped[str] = mapped_column(String(128))
+    league: Mapped[str] = mapped_column(String(16), index=True)
+
+
+class TeamAlias(Base):
+    __tablename__ = "team_aliases"
+
+    alias: Mapped[str] = mapped_column(String(128), primary_key=True)
+    source: Mapped[str] = mapped_column(String(32), primary_key=True)
+    team_id: Mapped[str] = mapped_column(ForeignKey("teams.id"), index=True)
+
+
+class Match(Base):
+    __tablename__ = "matches"
+    __table_args__ = (
+        UniqueConstraint("league", "season", "home_id", "away_id", name="uq_match_natural"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    league: Mapped[str] = mapped_column(String(16), index=True)
+    season: Mapped[str] = mapped_column(String(8), index=True)  # e.g. "2526"
+    kickoff_utc: Mapped[datetime] = mapped_column(UTCDateTime, index=True)
+    home_id: Mapped[str] = mapped_column(ForeignKey("teams.id"))
+    away_id: Mapped[str] = mapped_column(ForeignKey("teams.id"))
+    home_goals: Mapped[int | None] = mapped_column(Integer)
+    away_goals: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16), default="scheduled")
+
+
+class MatchXG(Base):
+    __tablename__ = "match_xg"
+
+    match_id: Mapped[int] = mapped_column(ForeignKey("matches.id"), primary_key=True)
+    source: Mapped[str] = mapped_column(String(32), primary_key=True)
+    home_xg: Mapped[float] = mapped_column(Float)
+    away_xg: Mapped[float] = mapped_column(Float)
+
+
+class OddsSnapshot(Base):
+    __tablename__ = "odds_snapshots"
+    __table_args__ = (
+        UniqueConstraint(
+            "match_id", "source", "bookmaker", "kind", "taken_at", name="uq_odds_snapshot"
+        ),
+        CheckConstraint(f"kind IN {ODDS_KINDS}", name="ck_odds_kind"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    match_id: Mapped[int] = mapped_column(ForeignKey("matches.id"), index=True)
+    source: Mapped[str] = mapped_column(String(32))
+    bookmaker: Mapped[str] = mapped_column(String(64))
+    kind: Mapped[str] = mapped_column(String(16))
+    taken_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    home: Mapped[float | None] = mapped_column(Float)
+    draw: Mapped[float | None] = mapped_column(Float)
+    away: Mapped[float | None] = mapped_column(Float)
+
+
+class Injury(Base):
+    __tablename__ = "injuries"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    match_id: Mapped[int | None] = mapped_column(ForeignKey("matches.id"), index=True)
+    team_id: Mapped[str] = mapped_column(ForeignKey("teams.id"), index=True)
+    player: Mapped[str] = mapped_column(String(128))
+    status: Mapped[str] = mapped_column(String(16))  # out | doubtful | available
+    reason: Mapped[str | None] = mapped_column(Text)
+    importance: Mapped[str | None] = mapped_column(String(16))  # key | rotation | fringe
+    source_url: Mapped[str | None] = mapped_column(Text)
+    confidence: Mapped[float | None] = mapped_column(Float)
+    applied: Mapped[bool] = mapped_column(Boolean, default=False)
+    taken_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class Prediction(Base):
+    __tablename__ = "predictions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    match_id: Mapped[int] = mapped_column(ForeignKey("matches.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    model_version: Mapped[str] = mapped_column(String(64))
+    p_model_h: Mapped[float] = mapped_column(Float)
+    p_model_d: Mapped[float] = mapped_column(Float)
+    p_model_a: Mapped[float] = mapped_column(Float)
+    p_sharp_h: Mapped[float | None] = mapped_column(Float)
+    p_sharp_d: Mapped[float | None] = mapped_column(Float)
+    p_sharp_a: Mapped[float | None] = mapped_column(Float)
+    p_final_h: Mapped[float] = mapped_column(Float)
+    p_final_d: Mapped[float] = mapped_column(Float)
+    p_final_a: Mapped[float] = mapped_column(Float)
+
+
+class Pick(Base):
+    __tablename__ = "picks"
+    __table_args__ = (CheckConstraint("outcome IN ('H', 'D', 'A')", name="ck_pick_outcome"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    prediction_id: Mapped[int] = mapped_column(ForeignKey("predictions.id"), index=True)
+    outcome: Mapped[str] = mapped_column(String(1))
+    bookmaker: Mapped[str] = mapped_column(String(64))
+    price: Mapped[float] = mapped_column(Float)  # decimal odds
+    ev: Mapped[float] = mapped_column(Float)
+    stake_frac: Mapped[float] = mapped_column(Float)
+    closing_price: Mapped[float | None] = mapped_column(Float)
+    clv: Mapped[float | None] = mapped_column(Float)
+    result: Mapped[str | None] = mapped_column(String(8))  # win | loss | void

@@ -1,0 +1,167 @@
+# Canonical teams and per-source aliases.
+# Layout: LEAGUE -> team_id -> {name: display name, <source>: alias or [aliases]}.
+# Add aliases only after seeing the exact name a source uses (teams.py prints unmapped names).
+# Never guess: an unmapped name is better than a wrong mapping.
+EPL:
+  afc-bournemouth: {name: AFC Bournemouth, fdcouk: Bournemouth}
+  arsenal: {name: Arsenal, fdcouk: Arsenal}
+  aston-villa: {name: Aston Villa, fdcouk: Aston Villa}
+  brentford: {name: Brentford, fdcouk: Brentford}
+  brighton-hove-albion: {name: Brighton & Hove Albion, fdcouk: Brighton}
+  burnley: {name: Burnley, fdcouk: Burnley}
+  cardiff-city: {name: Cardiff City, fdcouk: Cardiff}
+  chelsea: {name: Chelsea, fdcouk: Chelsea}
+  coventry-city: {name: Coventry City, fdcouk: Coventry}
+  crystal-palace: {name: Crystal Palace, fdcouk: Crystal Palace}
+  everton: {name: Everton, fdcouk: Everton}
+  fulham: {name: Fulham, fdcouk: Fulham}
+  huddersfield-town: {name: Huddersfield Town, fdcouk: Huddersfield}
+  hull-city: {name: Hull City, fdcouk: Hull}
+  ipswich-town: {name: Ipswich Town, fdcouk: Ipswich}
+  leeds-united: {name: Leeds United, fdcouk: Leeds}
+  leicester-city: {name: Leicester City, fdcouk: Leicester}
+  liverpool: {name: Liverpool, fdcouk: Liverpool}
+  luton-town: {name: Luton Town, fdcouk: Luton}
+  manchester-city: {name: Manchester City, fdcouk: Man City}
+  manchester-united: {name: Manchester United, fdcouk: Man United}
+  newcastle-united: {name: Newcastle United, fdcouk: Newcastle}
+  norwich-city: {name: Norwich City, fdcouk: Norwich}
+  nottingham-forest: {name: Nottingham Forest, fdcouk: Nott'm Forest}
+  sheffield-united: {name: Sheffield United, fdcouk: Sheffield United}
+  southampton: {name: Southampton, fdcouk: Southampton}
+  stoke-city: {name: Stoke City, fdcouk: Stoke}
+  sunderland: {name: Sunderland, fdcouk: Sunderland}
+  swansea-city: {name: Swansea City, fdcouk: Swansea}
+  tottenham-hotspur: {name: Tottenham Hotspur, fdcouk: Tottenham}
+  watford: {name: Watford, fdcouk: Watford}
+  west-bromwich-albion: {name: West Bromwich Albion, fdcouk: West Brom}
+  west-ham-united: {name: West Ham United, fdcouk: West Ham}
+  wolverhampton-wanderers: {name: Wolverhampton Wanderers, fdcouk: Wolves}
+LALIGA:
+  alaves: {name: Alaves, fdcouk: Alaves}
+  almeria: {name: Almeria, fdcouk: Almeria}
+  athletic-club: {name: Athletic Club, fdcouk: Ath Bilbao}
+  atletico-madrid: {name: Atletico Madrid, fdcouk: Ath Madrid}
+  barcelona: {name: Barcelona, fdcouk: Barcelona}
+  cadiz: {name: Cadiz, fdcouk: Cadiz}
+  celta-vigo: {name: Celta Vigo, fdcouk: Celta}
+  deportivo-la-coruna: {name: Deportivo La Coruna, fdcouk: La Coruna}
+  eibar: {name: Eibar, fdcouk: Eibar}
+  elche: {name: Elche, fdcouk: Elche}
+  espanyol: {name: Espanyol, fdcouk: Espanol}
+  getafe: {name: Getafe, fdcouk: Getafe}
+  girona: {name: Girona, fdcouk: Girona}
+  granada: {name: Granada, fdcouk: Granada}
+  huesca: {name: Huesca, fdcouk: Huesca}
+  las-palmas: {name: Las Palmas, fdcouk: Las Palmas}
+  leganes: {name: Leganes, fdcouk: Leganes}
+  levante: {name: Levante, fdcouk: Levante}
+  malaga: {name: Malaga, fdcouk: Malaga}
+  mallorca: {name: Mallorca, fdcouk: Mallorca}
+  osasuna: {name: Osasuna, fdcouk: Osasuna}
+  racing-santander: {name: Racing Santander, fdcouk: Santander}
+  rayo-vallecano: {name: Rayo Vallecano, fdcouk: Vallecano}
+  real-betis: {name: Real Betis, fdcouk: Betis}
+  real-madrid: {name: Real Madrid, fdcouk: Real Madrid}
+  real-oviedo: {name: Real Oviedo, fdcouk: Oviedo}
+  real-sociedad: {name: Real Sociedad, fdcouk: Sociedad}
+  real-valladolid: {name: Real Valladolid, fdcouk: Valladolid}
+  sevilla: {name: Sevilla, fdcouk: Sevilla}
+  valencia: {name: Valencia, fdcouk: Valencia}
+  villarreal: {name: Villarreal, fdcouk: Villarreal}
+BUN:
+  arminia-bielefeld: {name: Arminia Bielefeld, fdcouk: Bielefeld}
+  augsburg: {name: Augsburg, fdcouk: Augsburg}
+  bayer-leverkusen: {name: Bayer Leverkusen, fdcouk: Leverkusen}
+  bayern-munich: {name: Bayern Munich, fdcouk: Bayern Munich}
+  bochum: {name: Bochum, fdcouk: Bochum}
+  borussia-dortmund: {name: Borussia Dortmund, fdcouk: Dortmund}
+  borussia-monchengladbach: {name: Borussia Monchengladbach, fdcouk: M'gladbach}
+  darmstadt: {name: Darmstadt, fdcouk: Darmstadt}
+  eintracht-frankfurt: {name: Eintracht Frankfurt, fdcouk: Ein Frankfurt}
+  fc-koln: {name: FC Koln, fdcouk: FC Koln}
+  fortuna-dusseldorf: {name: Fortuna Dusseldorf, fdcouk: Fortuna Dusseldorf}
+  freiburg: {name: Freiburg, fdcouk: Freiburg}
+  greuther-furth: {name: Greuther Furth, fdcouk: Greuther Furth}
+  hamburger-sv: {name: Hamburger SV, fdcouk: Hamburg}
+  hannover-96: {name: Hannover 96, fdcouk: Hannover}
+  heidenheim: {name: Heidenheim, fdcouk: Heidenheim}
+  hertha-berlin: {name: Hertha Berlin, fdcouk: Hertha}
+  hoffenheim: {name: Hoffenheim, fdcouk: Hoffenheim}
+  holstein-kiel: {name: Holstein Kiel, fdcouk: Holstein Kiel}
+  mainz-05: {name: Mainz 05, fdcouk: Mainz}
+  nurnberg: {name: Nurnberg, fdcouk: Nurnberg}
+  paderborn: {name: Paderborn, fdcouk: Paderborn}
+  rb-leipzig: {name: RB Leipzig, fdcouk: RB Leipzig}
+  sv-elversberg: {name: SV Elversberg, fdcouk: Elversberg}
+  schalke-04: {name: Schalke 04, fdcouk: Schalke 04}
+  st-pauli: {name: St Pauli, fdcouk: St Pauli}
+  stuttgart: {name: Stuttgart, fdcouk: Stuttgart}
+  union-berlin: {name: Union Berlin, fdcouk: Union Berlin}
+  werder-bremen: {name: Werder Bremen, fdcouk: Werder Bremen}
+  wolfsburg: {name: Wolfsburg, fdcouk: Wolfsburg}
+SERIEA:
+  ac-milan: {name: AC Milan, fdcouk: Milan}
+  atalanta: {name: Atalanta, fdcouk: Atalanta}
+  benevento: {name: Benevento, fdcouk: Benevento}
+  bologna: {name: Bologna, fdcouk: Bologna}
+  brescia: {name: Brescia, fdcouk: Brescia}
+  cagliari: {name: Cagliari, fdcouk: Cagliari}
+  chievo: {name: Chievo, fdcouk: Chievo}
+  como: {name: Como, fdcouk: Como}
+  cremonese: {name: Cremonese, fdcouk: Cremonese}
+  crotone: {name: Crotone, fdcouk: Crotone}
+  empoli: {name: Empoli, fdcouk: Empoli}
+  fiorentina: {name: Fiorentina, fdcouk: Fiorentina}
+  frosinone: {name: Frosinone, fdcouk: Frosinone}
+  genoa: {name: Genoa, fdcouk: Genoa}
+  hellas-verona: {name: Hellas Verona, fdcouk: Verona}
+  inter: {name: Inter, fdcouk: Inter}
+  juventus: {name: Juventus, fdcouk: Juventus}
+  lazio: {name: Lazio, fdcouk: Lazio}
+  lecce: {name: Lecce, fdcouk: Lecce}
+  monza: {name: Monza, fdcouk: Monza}
+  napoli: {name: Napoli, fdcouk: Napoli}
+  parma: {name: Parma, fdcouk: Parma}
+  pisa: {name: Pisa, fdcouk: Pisa}
+  roma: {name: Roma, fdcouk: Roma}
+  spal: {name: SPAL, fdcouk: Spal}
+  salernitana: {name: Salernitana, fdcouk: Salernitana}
+  sampdoria: {name: Sampdoria, fdcouk: Sampdoria}
+  sassuolo: {name: Sassuolo, fdcouk: Sassuolo}
+  spezia: {name: Spezia, fdcouk: Spezia}
+  torino: {name: Torino, fdcouk: Torino}
+  udinese: {name: Udinese, fdcouk: Udinese}
+  venezia: {name: Venezia, fdcouk: Venezia}
+LIGUE1:
+  ajaccio: {name: Ajaccio, fdcouk: Ajaccio}
+  amiens: {name: Amiens, fdcouk: Amiens}
+  angers: {name: Angers, fdcouk: Angers}
+  auxerre: {name: Auxerre, fdcouk: Auxerre}
+  bordeaux: {name: Bordeaux, fdcouk: Bordeaux}
+  brest: {name: Brest, fdcouk: Brest}
+  caen: {name: Caen, fdcouk: Caen}
+  clermont-foot: {name: Clermont Foot, fdcouk: Clermont}
+  dijon: {name: Dijon, fdcouk: Dijon}
+  guingamp: {name: Guingamp, fdcouk: Guingamp}
+  le-havre: {name: Le Havre, fdcouk: Le Havre}
+  le-mans: {name: Le Mans, fdcouk: Le Mans}
+  lens: {name: Lens, fdcouk: Lens}
+  lille: {name: Lille, fdcouk: Lille}
+  lorient: {name: Lorient, fdcouk: Lorient}
+  lyon: {name: Lyon, fdcouk: Lyon}
+  marseille: {name: Marseille, fdcouk: Marseille}
+  metz: {name: Metz, fdcouk: Metz}
+  monaco: {name: Monaco, fdcouk: Monaco}
+  montpellier: {name: Montpellier, fdcouk: Montpellier}
+  nantes: {name: Nantes, fdcouk: Nantes}
+  nice: {name: Nice, fdcouk: Nice}
+  nimes: {name: Nimes, fdcouk: Nimes}
+  paris-fc: {name: Paris FC, fdcouk: Paris FC}
+  paris-saint-germain: {name: Paris Saint-Germain, fdcouk: Paris SG}
+  reims: {name: Reims, fdcouk: Reims}
+  rennes: {name: Rennes, fdcouk: Rennes}
+  saint-etienne: {name: Saint-Etienne, fdcouk: St Etienne}
+  strasbourg: {name: Strasbourg, fdcouk: Strasbourg}
+  toulouse: {name: Toulouse, fdcouk: Toulouse}
+  troyes: {name: Troyes, fdcouk: Troyes}

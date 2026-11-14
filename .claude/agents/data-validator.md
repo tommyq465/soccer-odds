@@ -17,14 +17,24 @@ Checks:
 2. **Teams per current season.** 20 in EPL, La Liga and Serie A; 18 in the Bundesliga and Ligue 1.
 3. **Team names.** Every name from every source maps to a canonical `team_id`. List unmapped names with
    their source. Don't guess mappings.
-4. **Odds sanity.** Decimal odds between 1.01 and 100. 1X2 overround (sum of 1/odds) between 1.00 and 1.15 per
-   bookmaker snapshot. Pinnacle overround between 1.01 and 1.06. Kalshi midpoints sum to roughly 1.
+4. **Odds sanity.** Decimal odds between 1.01 and 100, no NULL prices. 1X2 overround (sum of 1/odds) per
+   snapshot, with per-book bounds (these must match `OVERROUND_BOUNDS` in `src/oddsmaker/jobs/validate.py`):
+   - Pinnacle: 1.01–1.06 (strict; don't widen).
+   - Betfair Exchange: 0.98–1.05 (near-zero-margin market; small dips below 1.00 are normal).
+   - `market_max` (best price across many books, not a bookmaker): 0.90–1.05.
+   - Every other bookmaker, including `market_avg`: 1.00–1.15.
+   Result: PASS if no violations, WARN if violations are under 0.5% of snapshots (isolated feed errors are
+   expected in scraped odds; they stay in the append-only history and are filtered before devigging), FAIL at
+   0.5% or more. Kalshi midpoints sum to roughly 1 (0.95–1.05); SKIP when there is no Kalshi data.
 5. **Duplicates.** No repeated (match_id, source, bookmaker, kind, taken_at) in `odds_snapshots`. No duplicate
    matches (same league, date, home, away).
 6. **xG coverage.** At least 95% of finished matches have `match_xg`.
 7. **Consistency.** Kickoffs are in UTC. Matches with goals have status finished. No finished match lacks a score.
 8. **Freshness** (live tables). The latest fixtures, odds and injuries pulls are within their expected schedule
-   windows.
+   windows. SKIP while there are no live pulls.
+9. **Shots.** Finished matches have home/away shots and shots on target; shots on target never exceed shots.
+   (Goals above shots on target is fine: own goals.) WARN on a few source errors, FAIL if more than 1% are
+   missing.
 
 Output a pass/fail table (check, result, count), then specific offending rows (max 20 per check) and the likely
 cause in the ingest code (file:line) when you can find it.

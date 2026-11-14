@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
@@ -68,3 +69,35 @@ def get_settings() -> Settings:
     s = Settings(**{k: v for k, v in env.items() if v not in (None, "")})
     s.database_url = _resolve_sqlite_url(s.database_url)
     return s
+
+
+# --- HTTP etiquette and seasons -------------------------------------------------------------
+
+USER_AGENT = (
+    "oddsmaker/0.1 (university Applied AI project; non-commercial research; "
+    "polite: >=3s between requests, cached daily)"
+)
+MIN_REQUEST_INTERVAL_S = 3.0
+CACHE_DIR = DATA_DIR / "cache"
+FIRST_SEASON = "1718"
+
+
+def season_code(start_year: int) -> str:
+    """2025 -> '2526'."""
+    return f"{start_year % 100:02d}{(start_year + 1) % 100:02d}"
+
+
+def season_start_year(code: str) -> int:
+    """'2526' -> 2025 (assumes 2000s)."""
+    return 2000 + int(code[:2])
+
+
+def current_season(today: date | None = None) -> str:
+    """European seasons start in July/August; July 1 is the cut-over."""
+    today = today or date.today()
+    return season_code(today.year if today.month >= 7 else today.year - 1)
+
+
+def seasons_between(first: str = FIRST_SEASON, last: str | None = None) -> list[str]:
+    last = last or current_season()
+    return [season_code(y) for y in range(season_start_year(first), season_start_year(last) + 1)]

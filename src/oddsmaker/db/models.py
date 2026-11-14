@@ -1,7 +1,8 @@
 """SQLAlchemy models for the core tables in CLAUDE.md.
 
 Odds are stored as decimal odds. All datetimes are stored and returned as timezone-aware UTC.
-History tables (odds_snapshots, predictions, injuries) are append-only.
+History tables odds_snapshots and predictions are append-only (enforced in
+db/append_only.py, registered from db/__init__.py).
 """
 
 from __future__ import annotations
@@ -85,6 +86,12 @@ class Match(Base):
     away_id: Mapped[str] = mapped_column(ForeignKey("teams.id"))
     home_goals: Mapped[int | None] = mapped_column(Integer)
     away_goals: Mapped[int | None] = mapped_column(Integer)
+    # Full-time shots and shots on target (football-data.co.uk HS/AS/HST/AST). Post-match stats,
+    # like goals: features may only use them for matches that kicked off before the one priced.
+    home_shots: Mapped[int | None] = mapped_column(Integer)
+    away_shots: Mapped[int | None] = mapped_column(Integer)
+    home_sot: Mapped[int | None] = mapped_column(Integer)
+    away_sot: Mapped[int | None] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(16), default="scheduled")
 
 

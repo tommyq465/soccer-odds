@@ -18,6 +18,7 @@ dependencies = [
     "python-dotenv",
     "soccerdata",
     "penaltyblog",
+    "matplotlib",
     "playwright",
     "pyyaml",
     "anthropic",

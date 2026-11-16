@@ -52,7 +52,7 @@ itself on a schedule and is shown on a simple website. This is a university Appl
 ## Stack
 - Python 3.11+, `pyproject.toml` (build backend `hatchling`), `pytest`, `ruff`
 - pandas, numpy, scipy, requests, SQLAlchemy 2.x, pydantic, python-dotenv, soccerdata, penaltyblog,
-  playwright, pyyaml, anthropic, streamlit
+  matplotlib, playwright, pyyaml, anthropic, streamlit
 - Database: SQLite (`data/odds.db`) locally; Supabase Postgres (free tier) in production via `DATABASE_URL`
 - Scheduling: GitHub Actions cron. Website: Streamlit.
 

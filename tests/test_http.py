@@ -39,10 +39,10 @@ def client(tmp_path, routes, interval=0.0):
 
 def test_throttle_spacing():
     t = Throttle(0.05)
-    start = time.monotonic()
+    start = time.perf_counter()
     for _ in range(3):
         t.wait()
-    assert time.monotonic() - start >= 0.1
+    assert time.perf_counter() - start >= 0.1
 
 
 def test_cache_hit_avoids_network(tmp_path):

@@ -37,9 +37,10 @@ class Throttle:
         self._last = 0.0
 
     def wait(self) -> None:
-        delay = self._last + self.interval - time.monotonic()
-        if delay > 0:
-            time.sleep(delay)
+        # time.sleep can return early (coarse timers, notably on Windows), so loop until the
+        # full interval has really elapsed.
+        while (remaining := self._last + self.interval - time.monotonic()) > 0:
+            time.sleep(remaining)
         self._last = time.monotonic()
 
 

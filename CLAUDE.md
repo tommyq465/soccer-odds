@@ -86,7 +86,7 @@ tests/  reports/  docs/  .github/workflows/
 
 ## Pricing conventions
 - Store decimal odds; convert to American only for display.
-- Implied p = 1/decimal. Devig: multiplicative by default, Shin as an option.
+- Implied p = 1/decimal. Devig: Shin by default, multiplicative as an option.
 - Fair American odds: if p >= 0.5, -100*p/(1-p); otherwise +100*(1-p)/p.
 - Blend: p_final = w*p_model + (1-w)*p_sharp, with w fit on past seasons by minimizing RPS.
   p_sharp = devigged Pinnacle, falling back to the Kalshi midpoint when Pinnacle is missing.

@@ -2,6 +2,16 @@
 
 Deferred items. Check this file at the start of every phase.
 
+## Standing rule: pricing rules frozen on 2026-11-16
+- **Do not change any pricing rule because of 2024/25+ results** (user decision, 2026-11-16). Frozen: Shin
+  devig, sharp-price order, blend formula and how w is fit, the bet rule and 0.08 gap, quarter-Kelly with
+  the 2% cap, the MIN_EV selection rule, and the values in `config/pricing.yaml` (w = 0, MIN_EV = 3%).
+- Still allowed: refitting w / MIN_EV with the same procedure on 2020/21-2023/24 only (e.g. for the xG
+  model), result-independent bug fixes, new report tables.
+- Live results on matches after 2026-11-16 are the true out-of-sample test. Keep them separate from the
+  backtest in every report. Details: "Rules frozen" in `reports/pricing_notes.md`. Ask the user before
+  any exception and record it there.
+
 ## Done in Phase 1
 - [x] **Enforce append-only history.** `src/oddsmaker/db/append_only.py` has insert-only helpers plus a global
   ORM guard that blocks UPDATE/DELETE on `odds_snapshots` / `predictions`. Tests: `tests/test_append_only.py`.
@@ -32,11 +42,29 @@ Deferred items. Check this file at the start of every phase.
 - [ ] Reminder for later phases: fdcouk `pre_close` timestamps (kickoff − 1 min) are upper bounds, not real
   times: don't use them for line-movement analysis. 2017/18–2018/19 kickoffs are 00:00 UTC on the match date.
 
-## Due in Phase 3 (pricing)
-- [ ] Fit the blend weight `w` and `MIN_EV` only on seasons before the ones they are evaluated on, using
-  `data/backtest/predictions.csv`. Model hyperparameters (xi, Elo K/HFA) are untuned defaults; if tuned,
-  use pre-2020/21 seasons only.
-- [ ] Add Shin devig and compare the benchmark under it (multiplicative leaves favourite-longshot bias).
+## Done in Phase 3
+- [x] **w and MIN_EV fit on earlier seasons only** (2020/21-2023/24, evaluated on 2024/25 onward) from
+  `data/backtest/predictions.csv`: `backtest/pricing_backtest.py`, results in `reports/pricing.md`, fitted
+  values in `config/pricing.yaml` (read them with `pricing.params.load_pricing_params`). Model
+  hyperparameters were left at their untuned defaults.
+- [x] **Shin devig** added (`pricing/devig.py`) and compared with multiplicative on the sharp pre-close
+  price and the closing benchmark (table in `reports/pricing.md`).
+
+- [x] **Shin is the default devig** (user decision, 2026-11-16): CLAUDE.md, `pricing.devig.DEFAULT_DEVIG`,
+  `pricing_backtest --devig` default. CLV uses the closing line devigged the same way.
+
+## Open after Phase 3
+- [ ] **The model has no weight (w = 0).** Refit w (rerun `pricing_backtest`) whenever p_model changes, first
+  of all when the xG Dixon-Coles version exists. Until w > 0 the "check news" flag cannot fire.
+- [ ] **Phase 5:** read w / MIN_EV from `config/pricing.yaml`. `MIN_EV` in `.env` (`Settings.min_ev`) also
+  exists; decide which one wins (suggest: `.env` overrides the fitted value only when set).
+- [ ] **Live p_sharp fallback is the Kalshi midpoint** (CLAUDE.md). The backtest used the Betfair Exchange
+  and then the market average instead, because there is no Kalshi history.
+- [ ] **Phase 2 benchmark still uses multiplicative devig** (`backtest/benchmark.py`,
+  `reports/backtest.md`). Optional: switch it to `DEFAULT_DEVIG` and regenerate the Phase 2 report
+  (then rerun the leakage-auditor).
+- [ ] **Best-price results are an upper bound.** football-data.co.uk's `Max*` covers far more books than our
+  nine. Once Phase 4 collects real snapshots, measure ROI/CLV on our own books' prices.
 
 ## Due in Phase 6 (automation / Supabase)
 - [ ] **Confirm automated fetching with football-data.co.uk** before enabling the daily cron. Their data page

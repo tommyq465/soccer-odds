@@ -66,7 +66,9 @@ may be changed because of how it performed on 2024/25 or later matches.
   p_sharp(decision), EV = p_final × price − 1, the 0.08 gap is measured against it, and the stake uses it.
 - **Display is unchanged:** fair odds keep using the latest sharp price in the usual order, whatever its age.
   Its source and timestamp are now stored on each prediction (`predictions.sharp_source`,
-  `predictions.sharp_taken_at`) so the site can show "as of".
+  `predictions.sharp_taken_at`) so the site can show "as of". Each pick stores the sharp price that judged
+  it (`picks.sharp_source`, `sharp_taken_at`, `p_sharp`), so its EV and stake can be recomputed from the
+  database.
 - **Why:** a stale sharp price (e.g. a Pinnacle opening price days old) compared with a fresh book price
   measures line movement, not value. The old order (Pinnacle regardless of age) was raised by the
   leakage-auditor on 2026-11-19 as a correctness risk, not a leak.

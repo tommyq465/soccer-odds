@@ -95,10 +95,9 @@ Deferred items. Check this file at the start of every phase.
 - [x] **Sharp-price staleness** (decided 2026-11-19, exception 1 in `reports/pricing_notes.md`): value-bet
   decisions need a sharp price within 2 h of the book price (Pinnacle, else Kalshi with spreads <= 6c, else
   no pick); display uses the latest price and stores `predictions.sharp_source` / `sharp_taken_at`.
-- [ ] **Ask the user: store the deciding sharp price on each pick** (leakage-auditor, 2026-11-19). A pick's
-  EV/stake come from the sharp price that judged it (possibly Kalshi when the displayed price is an old
-  Pinnacle one), but only the display sharp is stored on the prediction, so a pick can't be recomputed from
-  the DB alone. Fix needs a schema change: e.g. `picks.sharp_source`, `picks.sharp_taken_at`, `picks.p_sharp`.
+- [x] **Deciding sharp price stored on each pick** (user decision 2026-11-19): `picks.sharp_source`,
+  `sharp_taken_at`, `p_sharp`. EV and stake are recomputable from the DB (pick p_sharp + prediction p_model +
+  the `:w=` in model_version); test `test_picks_can_be_recomputed_from_the_database_alone`.
 - [ ] **Phase 7 site: show "as of"** from `predictions.sharp_taken_at` next to the fair odds.
 - [ ] **CLV must use snapshots taken after the pick** (the last pre_close before kickoff, and after the
   prediction's created_at), or a pick made after the final pull gets zero CLV by construction.

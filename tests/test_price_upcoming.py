@@ -218,3 +218,49 @@ def test_unchanged_prediction_is_recorded_again_when_a_bet_appears():
     assert pu.same_prediction(prev, "v", row, set())
     assert not pu.same_prediction(prev, "v", {**row, "flag_h": "bet"}, set())
     assert pu.same_prediction(prev, "v", {**row, "flag_h": "bet"}, {"H"})
+
+
+def test_picks_can_be_recomputed_from_the_database_alone(engine, monkeypatch):
+    """Two picks: match 1 judged by a fresh Pinnacle price; match 2 has a stale Pinnacle price
+    (display) so a fresh Kalshi midpoint judges it. w = 0.5 so the blend matters."""
+    from sqlalchemy import text
+
+    from oddsmaker.pricing.value import expected_value, stake_fraction
+
+    pull = NOW - timedelta(minutes=30)
+    with session_scope(engine) as s:
+        insert_odds_snapshots(s, [
+            snap(1, "odds_api", "pinnacle", pull, 2.02, 3.62, 3.92),
+            snap(1, "odds_api", "fanduel", pull, 2.25, 3.30, 3.50),
+            snap(2, "odds_api", "pinnacle", pull - timedelta(hours=3), 2.50, 3.30, 2.95),
+            snap(2, "odds_api", "betmgm", pull, 2.70, 3.20, 2.90),
+        ])
+        insert_odds_snapshots(s, [dict(
+            match_id=2, source="kalshi", bookmaker="kalshi", kind="opening",
+            taken_at=pull + timedelta(minutes=5), home=1 / 0.42, draw=1 / 0.28, away=1 / 0.30,
+            spread_home=0.01, spread_draw=0.02, spread_away=0.01)])
+    monkeypatch.setattr(pu, "load_pricing_params", lambda: params(w=0.5))
+    model = {1: (0.50, 0.26, 0.24), 2: (0.42, 0.28, 0.30)}
+    monkeypatch.setattr(pu, "league_model_probabilities", lambda e, lg, c, h, pm: live.ModelOutput(
+        model if lg == "EPL" else {}, {"elo": "elo-v1"}, 1000))
+    out = pu.run(leagues=["EPL"], engine=engine, now=NOW)
+    assert out["new_picks"] == 2
+
+    # Recompute using nothing but stored rows.
+    sql = text("""
+        SELECT k.outcome, k.price, k.ev, k.stake_frac, k.sharp_source, k.p_sharp,
+               k.sharp_taken_at, p.model_version, p.p_model_h, p.p_model_d, p.p_model_a,
+               p.sharp_source AS display_source
+        FROM picks k JOIN predictions p ON p.id = k.prediction_id ORDER BY p.match_id""")
+    with engine.connect() as conn:
+        rows = conn.execute(sql).mappings().all()
+    assert [(r["outcome"], r["sharp_source"], r["display_source"]) for r in rows] == [
+        ("H", "odds_api:pinnacle", "odds_api:pinnacle"),
+        ("H", "kalshi:kalshi", "odds_api:pinnacle")]
+    for r in rows:
+        w = pu.w_from_version(r["model_version"])
+        p_model = {"H": r["p_model_h"], "D": r["p_model_d"], "A": r["p_model_a"]}[r["outcome"]]
+        p_final = w * p_model + (1 - w) * r["p_sharp"]
+        assert r["ev"] == pytest.approx(expected_value(p_final, r["price"]), abs=1e-12)
+        assert r["stake_frac"] == pytest.approx(stake_fraction(p_final, r["price"]), abs=1e-12)
+        assert r["sharp_taken_at"] is not None

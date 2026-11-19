@@ -200,6 +200,13 @@ class Pick(Base):
     price: Mapped[float] = mapped_column(Float)  # decimal odds
     ev: Mapped[float] = mapped_column(Float)
     stake_frac: Mapped[float] = mapped_column(Float)
+    # The sharp price that judged this pick (it can differ from the prediction's display p_sharp:
+    # value-bet decisions need a sharp price within 2 h of the book price). With the prediction's
+    # p_model and the w in its model_version, EV and stake can be recomputed from the DB alone.
+    # Added 2026-11-19 (user decision); NULL on older rows.
+    sharp_source: Mapped[str | None] = mapped_column(String(32))
+    sharp_taken_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    p_sharp: Mapped[float | None] = mapped_column(Float)  # devigged, for this pick's outcome
     closing_price: Mapped[float | None] = mapped_column(Float)
     clv: Mapped[float | None] = mapped_column(Float)
     result: Mapped[str | None] = mapped_column(String(8))  # win | loss | void

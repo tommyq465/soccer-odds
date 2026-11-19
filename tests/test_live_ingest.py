@@ -134,11 +134,14 @@ def test_spread_columns_are_added_to_an_old_table(tmp_path):
         conn.execute(text("CREATE TABLE odds_snapshots (id INTEGER PRIMARY KEY, home FLOAT)"))
     with eng.begin() as conn:
         conn.execute(text("CREATE TABLE predictions (id INTEGER PRIMARY KEY)"))
+        conn.execute(text("CREATE TABLE picks (id INTEGER PRIMARY KEY)"))
     assert add_missing_columns(eng) == ["odds_snapshots.spread_home",
                                         "odds_snapshots.spread_draw",
                                         "odds_snapshots.spread_away",
                                         "predictions.sharp_source",
-                                        "predictions.sharp_taken_at"]
+                                        "predictions.sharp_taken_at",
+                                        "picks.sharp_source", "picks.sharp_taken_at",
+                                        "picks.p_sharp"]
     assert add_missing_columns(eng) == []
     cols = {c["name"] for c in inspect(eng).get_columns("odds_snapshots")}
     assert {"spread_home", "spread_draw", "spread_away"} <= cols

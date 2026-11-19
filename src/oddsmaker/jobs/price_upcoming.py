@@ -69,6 +69,14 @@ def sharp_order(sharp_book: str) -> tuple[tuple[str, str], ...]:
     return (("odds_api", sharp_book), ("kalshi", "kalshi"))
 
 
+def w_from_version(version: str) -> float:
+    """The blend weight recorded in a model_version ('...:w=0.25' -> 0.25)."""
+    tail = version.rsplit(":w=", 1)
+    if len(tail) != 2:
+        raise ValueError(f"model_version {version!r} has no ':w=' part")
+    return float(tail[1])
+
+
 def model_version(params, versions: dict[str, str]) -> str:
     """Includes w, so a refit weight starts a new version instead of being skipped as unchanged."""
     parts = "+".join(versions[c] for c in sorted(versions))
@@ -95,26 +103,26 @@ def price_matches(model: dict[int, tuple], sharp: pd.DataFrame, prices: pd.DataF
     for i, o in enumerate("hda"):
         f[f"pm_{o}"], f[f"pf_{o}"] = p_model[:, i], p_final[:, i]
     for i, o in enumerate("hda"):
-        evs, flags, stakes, srcs = [], [], [], []
+        evs, flags, stakes, srcs, dtaken, dps = [], [], [], [], [], []
         for j, r in enumerate(f.to_dict("records")):
             price = r.get(f"price_{o}")
             if price is None or pd.isna(price):
                 evs.append(np.nan), flags.append("no_price"), stakes.append(0.0)
-                srcs.append(None)
+                srcs.append(None), dtaken.append(None), dps.append(np.nan)
                 continue
             ds = decision_sharp(snaps, r["match_id"], r.get(f"taken_{o}"), params.devig, order)
             if ds is None:
                 evs.append(np.nan), flags.append(NO_FRESH_SHARP), stakes.append(0.0)
-                srcs.append(None)
+                srcs.append(None), dtaken.append(None), dps.append(np.nan)
                 continue
             pf = blend_probs(p_model[j], np.array(ds.probs), params.w)[i]
             ev = expected_value(pf, price)
             evs.append(ev)
             flags.append(classify_value(ev, pf, ds.probs[i], params.min_ev, params.max_gap))
             stakes.append(stake_fraction(pf, price))
-            srcs.append(ds.source)
+            srcs.append(ds.source), dtaken.append(ds.taken_at), dps.append(ds.probs[i])
         f[f"ev_{o}"], f[f"flag_{o}"], f[f"stake_{o}"] = evs, flags, stakes
-        f[f"dsrc_{o}"] = srcs
+        f[f"dsrc_{o}"], f[f"dtaken_{o}"], f[f"dps_{o}"] = srcs, dtaken, dps
     return f
 
 
@@ -233,8 +241,12 @@ def run(days: int = 10, leagues: list[str] | None = None, dry_run: bool = False,
             new_preds.append(pred)
             for o, out in zip("hda", OUTCOMES, strict=True):
                 if r[f"flag_{o}"] == BET:
-                    pick_rows.append((pred, out, r[f"book_{o}"], r[f"price_{o}"],
-                                      r[f"ev_{o}"], r[f"stake_{o}"]))
+                    pick_rows.append(dict(
+                        pred=pred, outcome=out, bookmaker=r[f"book_{o}"],
+                        price=float(r[f"price_{o}"]), ev=float(r[f"ev_{o}"]),
+                        stake_frac=float(r[f"stake_{o}"]), sharp_source=r[f"dsrc_{o}"],
+                        sharp_taken_at=pd.Timestamp(r[f"dtaken_{o}"]).to_pydatetime(),
+                        p_sharp=float(r[f"dps_{o}"])))
                 elif r[f"flag_{o}"] == "check_news":
                     stats["check_news"] += 1
                 elif r[f"flag_{o}"] == NO_FRESH_SHARP:
@@ -243,9 +255,7 @@ def run(days: int = 10, leagues: list[str] | None = None, dry_run: bool = False,
         stats["new_picks"] = len(pick_rows)
         if not dry_run:
             insert_predictions(s, new_preds)
-            s.add_all([Pick(prediction_id=p.id, outcome=o, bookmaker=b, price=float(pr),
-                            ev=float(ev), stake_frac=float(st))
-                       for p, o, b, pr, ev, st in pick_rows])
+            s.add_all([Pick(prediction_id=k.pop("pred").id, **k) for k in pick_rows])
     print(f"{'[dry-run] ' if dry_run else ''}price_upcoming ({version}, w={params.w}, "
           f"min_ev={params.min_ev}): {dict(stats)}")
     return dict(stats)

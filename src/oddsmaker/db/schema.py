@@ -18,6 +18,9 @@ ADDED_COLUMNS = (
     ("odds_snapshots", "spread_away"),
     ("predictions", "sharp_source"),  # Phase 4 (user decision 2026-11-19: "as of" on the site)
     ("predictions", "sharp_taken_at"),
+    ("picks", "sharp_source"),  # Phase 4 (user decision 2026-11-19: recompute picks from the DB)
+    ("picks", "sharp_taken_at"),
+    ("picks", "p_sharp"),
 )
 
 

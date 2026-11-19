@@ -84,7 +84,8 @@ tests/  reports/  docs/  .github/workflows/
 - `injuries(match_id, team_id, player, status, reason, importance, source_url, confidence, applied, taken_at)`
 - `predictions(id, match_id, created_at, model_version, p_model_h/d/a, p_sharp_h/d/a, p_final_h/d/a,
   sharp_source, sharp_taken_at)`
-- `picks(id, prediction_id, outcome, bookmaker, price, ev, stake_frac, closing_price, clv, result)`
+- `picks(id, prediction_id, outcome, bookmaker, price, ev, stake_frac, sharp_source, sharp_taken_at, p_sharp,
+  closing_price, clv, result)` (the sharp price that judged the pick)
 
 ## Pricing conventions
 - Store decimal odds; convert to American only for display.

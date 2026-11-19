@@ -78,10 +78,12 @@ tests/  reports/  docs/  .github/workflows/
 - `teams(id, name, league)`, `team_aliases(alias, source, team_id)`
 - `matches(id, league, season, kickoff_utc, home_id, away_id, home_goals, away_goals, status)`
 - `match_xg(match_id, home_xg, away_xg, source)`
-- `odds_snapshots(match_id, source, bookmaker, kind, taken_at, home, draw, away)` with decimal odds and
-  kind = opening | pre_close | live | closing
+- `odds_snapshots(match_id, source, bookmaker, kind, taken_at, home, draw, away, spread_home/draw/away)` with
+  decimal odds and kind = opening | pre_close | live | closing (spreads in dollars, exchange prices only)
+- `lineups(match_id, team_id, player, player_ref, position, starter, formation, source, taken_at)` (append-only)
 - `injuries(match_id, team_id, player, status, reason, importance, source_url, confidence, applied, taken_at)`
-- `predictions(id, match_id, created_at, model_version, p_model_h/d/a, p_sharp_h/d/a, p_final_h/d/a)`
+- `predictions(id, match_id, created_at, model_version, p_model_h/d/a, p_sharp_h/d/a, p_final_h/d/a,
+  sharp_source, sharp_taken_at)`
 - `picks(id, prediction_id, outcome, bookmaker, price, ev, stake_frac, closing_price, clv, result)`
 
 ## Pricing conventions
@@ -92,6 +94,10 @@ tests/  reports/  docs/  .github/workflows/
   p_sharp = devigged Pinnacle, falling back to the Kalshi midpoint when Pinnacle is missing.
 - EV = p_final*decimal - 1. Value bet when EV >= `MIN_EV` (default 0.03) and |p_final - p_sharp| <= 0.08.
   Larger gaps are flagged "check news", not bet.
+- For value-bet decisions a sharp price may judge a book price only if taken within 2 h of it (Pinnacle,
+  else a Kalshi midpoint within 2 h with spreads <= 6c, else no pick). Fair odds for display use the latest
+  sharp price and store its age (`predictions.sharp_taken_at`). Exception to the freeze, 2026-11-19
+  (`reports/pricing_notes.md`).
 - Stake = 0.25 * Kelly, where Kelly = (b*p - (1-p))/b and b = decimal - 1. Cap at 2% of bankroll.
 - Metrics: RPS (primary), log loss, Brier, calibration, CLV.
 

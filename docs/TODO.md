@@ -58,15 +58,66 @@ Deferred items. Check this file at the start of every phase.
   of all when the xG Dixon-Coles version exists. Until w > 0 the "check news" flag cannot fire.
 - [ ] **Phase 5:** read w / MIN_EV from `config/pricing.yaml`. `MIN_EV` in `.env` (`Settings.min_ev`) also
   exists; decide which one wins (suggest: `.env` overrides the fitted value only when set).
-- [ ] **Live p_sharp fallback is the Kalshi midpoint** (CLAUDE.md). The backtest used the Betfair Exchange
-  and then the market average instead, because there is no Kalshi history.
+- [x] **Live p_sharp fallback is the Kalshi midpoint** (done in Phase 4: `jobs/price_upcoming.sharp_order`).
+  Pinnacle is still on The Odds API (checked 2026-11-19), so Kalshi is only the fallback. The backtest used the
+  Betfair Exchange and then the market average instead, because there is no Kalshi history.
 - [ ] **Phase 2 benchmark still uses multiplicative devig** (`backtest/benchmark.py`,
   `reports/backtest.md`). Optional: switch it to `DEFAULT_DEVIG` and regenerate the Phase 2 report
   (then rerun the leakage-auditor).
 - [ ] **Best-price results are an upper bound.** football-data.co.uk's `Max*` covers far more books than our
-  nine. Once Phase 4 collects real snapshots, measure ROI/CLV on our own books' prices.
+  seven Indiana books. Phase 4 now collects their real snapshots (first pull 2026-11-19); once a few weeks of
+  matches have settled, measure ROI/CLV on our own books' prices (needs the Phase 6 settle job).
+
+## Done in Phase 4
+- [x] Schema (user-approved 2026-11-19): `odds_snapshots.spread_home/draw/away` (added in place by
+  `db/schema.add_missing_columns`) and an append-only `lineups` table.
+- [x] Live jobs with `--dry-run`: `ingest/fixtures.py`, `odds_api.py`, `kalshi.py`, `lineups.py`,
+  `fpl_injuries.py`, `jobs/price_upcoming.py`. Team aliases for fdorg, espn, odds_api, kalshi, fpl.
+- [x] Validator: check 3 scans the live API caches; check 8b checks the live schedule windows.
+
+## Open after Phase 4
+- [ ] **No closing line is labelled yet.** Live snapshots are stored as `opening` then `pre_close`; the closing
+  line is the last `pre_close` before kickoff. The Phase 6 settle job should read it that way to fill
+  `picks.closing_price` / `clv` / `result` (picks are not append-only).
+- [ ] **93 duplicate Kalshi rows**: `opening` at 2026-11-19 17:02:35.7 UTC and identical `pre_close` rows
+  3.4 s later (a re-run that read the 5-minute cache). They predate the fix that stamps rows with the fetch
+  time and stores changes only. Same prices, so harmless; they stay (append-only). Note `pre_close` only means
+  "not the first snapshot", not "near kickoff": closing-line code must pick the last snapshot before kickoff
+  by time.
+- [ ] **Matches beyond the 5-day odds pull are priced on Kalshi alone** (no Indiana prices yet, so no picks).
+  Expected; they move to Pinnacle once the opening pull reaches them.
+- [ ] **Lineups are not yet a model input**, nor are injuries. Phase 5 turns them into the capped
+  expected-goals adjustment. The real lineups run on 2026-11-19 had no match within 90 minutes, so it
+  stored nothing; the parser is covered by tests.
+- [ ] **Results for live matches:** `ingest.fixtures` fills scores from football-data.org (COALESCE, never
+  clears), and football-data.co.uk remains the source of shots. Make the daily results refresh part of the
+  Phase 6 schedule so the models train on last weekend's games.
+- [x] **Sharp-price staleness** (decided 2026-11-19, exception 1 in `reports/pricing_notes.md`): value-bet
+  decisions need a sharp price within 2 h of the book price (Pinnacle, else Kalshi with spreads <= 6c, else
+  no pick); display uses the latest price and stores `predictions.sharp_source` / `sharp_taken_at`.
+- [ ] **Ask the user: store the deciding sharp price on each pick** (leakage-auditor, 2026-11-19). A pick's
+  EV/stake come from the sharp price that judged it (possibly Kalshi when the displayed price is an old
+  Pinnacle one), but only the display sharp is stored on the prediction, so a pick can't be recomputed from
+  the DB alone. Fix needs a schema change: e.g. `picks.sharp_source`, `picks.sharp_taken_at`, `picks.p_sharp`.
+- [ ] **Phase 7 site: show "as of"** from `predictions.sharp_taken_at` next to the fair odds.
+- [ ] **CLV must use snapshots taken after the pick** (the last pre_close before kickoff, and after the
+  prediction's created_at), or a pick made after the final pull gets zero CLV by construction.
+- [ ] **MIN_EV source:** `price_upcoming` uses `config/pricing.yaml` (`min_ev` = 0.03, identical to `.env`).
+  Still decide the override rule in Phase 5 (see above).
 
 ## Due in Phase 6 (automation / Supabase)
+- [ ] **Cron for the live jobs**, e.g. every 30 min: `fixtures` (cached 30 min) -> `odds_api --mode auto` ->
+  `kalshi` -> `lineups` -> `fpl_injuries` -> `price_upcoming`. Check the Odds API credit estimate again
+  against the real workflow schedule with the free-tier-guard.
+- [ ] **football-data.org terms**: read the site terms before the public website shows derived numbers.
+- [ ] **Persist the Odds API usage log** (free-tier-guard F3). `data/odds_api_usage.jsonl` is gitignored, so on a
+  GitHub runner the pace projection sees no history. The hard cap (`x-requests-used`) and the per-league dedupe
+  (which also reads the newest DB snapshot) still hold. Move the log to a DB table or a workflow artifact.
+- [ ] **GitHub Actions minutes** (F9). A 30-min cron running every job is ~1,440 runs/month: over the 2,000 free
+  minutes of a private repo at >1.4 min/run. Use one consolidated workflow per tick with cached pip, limit the
+  odds/lineups tick to match hours (e.g. `*/30 10-23 * * *`), run fixtures/FPL hourly or less. Check whether the
+  repo is public (no minute limit on standard runners).
+- [ ] **Kalshi rate limit** (F6): record Kalshi's published limit in `docs/sources.md` before scheduling.
 - [ ] **Confirm automated fetching with football-data.co.uk** before enabling the daily cron. Their data page
   says use is "intended for private individuals only, NOT commerical or data training products using automated
   bots/scrapers/AI" (see `docs/sources.md`). Consider emailing the owner (`contact.php`).

@@ -4,15 +4,42 @@ from __future__ import annotations
 
 import argparse
 
-from sqlalchemy import Engine, inspect
+from sqlalchemy import Engine, inspect, text
 
 from oddsmaker.db.models import Base
 from oddsmaker.db.session import get_engine
 
+# Nullable columns added after a table first shipped: (table, column). create_all never alters
+# existing tables, so these are added here, with the SQL type taken from the model for the
+# engine's dialect. Additive only; no data is rewritten.
+ADDED_COLUMNS = (
+    ("odds_snapshots", "spread_home"),  # Phase 4 (user-approved 2026-11-19)
+    ("odds_snapshots", "spread_draw"),
+    ("odds_snapshots", "spread_away"),
+    ("predictions", "sharp_source"),  # Phase 4 (user decision 2026-11-19: "as of" on the site)
+    ("predictions", "sharp_taken_at"),
+)
+
+
+def add_missing_columns(engine: Engine) -> list[str]:
+    insp = inspect(engine)
+    tables = set(insp.get_table_names())
+    added = []
+    with engine.begin() as conn:
+        for table, column in ADDED_COLUMNS:
+            if table not in tables:
+                continue
+            if column not in {c["name"] for c in insp.get_columns(table)}:
+                sql_type = Base.metadata.tables[table].c[column].type.compile(engine.dialect)
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {sql_type}"))
+                added.append(f"{table}.{column}")
+    return added
+
 
 def create_all(engine: Engine) -> list[str]:
-    """Create any missing tables (idempotent) and return all table names."""
+    """Create any missing tables and columns (idempotent) and return all table names."""
     Base.metadata.create_all(engine)
+    add_missing_columns(engine)
     return sorted(inspect(engine).get_table_names())
 
 

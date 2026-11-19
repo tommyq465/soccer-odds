@@ -3,165 +3,165 @@
 # Add aliases only after seeing the exact name a source uses (teams.py prints unmapped names).
 # Never guess: an unmapped name is better than a wrong mapping.
 EPL:
-  afc-bournemouth: {name: AFC Bournemouth, fdcouk: Bournemouth}
-  arsenal: {name: Arsenal, fdcouk: Arsenal}
-  aston-villa: {name: Aston Villa, fdcouk: Aston Villa}
-  brentford: {name: Brentford, fdcouk: Brentford}
-  brighton-hove-albion: {name: Brighton & Hove Albion, fdcouk: Brighton}
+  afc-bournemouth: {name: AFC Bournemouth, fdcouk: Bournemouth, fdorg: AFC Bournemouth, espn: AFC Bournemouth, odds_api: Bournemouth, kalshi: Bournemouth, fpl: Bournemouth}
+  arsenal: {name: Arsenal, fdcouk: Arsenal, fdorg: Arsenal FC, espn: Arsenal, odds_api: Arsenal, kalshi: Arsenal, fpl: Arsenal}
+  aston-villa: {name: Aston Villa, fdcouk: Aston Villa, fdorg: Aston Villa FC, espn: Aston Villa, odds_api: Aston Villa, kalshi: Aston Villa, fpl: Aston Villa}
+  brentford: {name: Brentford, fdcouk: Brentford, fdorg: Brentford FC, espn: Brentford, odds_api: Brentford, kalshi: Brentford, fpl: Brentford}
+  brighton-hove-albion: {name: Brighton & Hove Albion, fdcouk: Brighton, fdorg: Brighton & Hove Albion FC, espn: Brighton & Hove Albion, odds_api: Brighton and Hove Albion, kalshi: Brighton, fpl: Brighton}
   burnley: {name: Burnley, fdcouk: Burnley}
   cardiff-city: {name: Cardiff City, fdcouk: Cardiff}
-  chelsea: {name: Chelsea, fdcouk: Chelsea}
-  coventry-city: {name: Coventry City, fdcouk: Coventry}
-  crystal-palace: {name: Crystal Palace, fdcouk: Crystal Palace}
-  everton: {name: Everton, fdcouk: Everton}
-  fulham: {name: Fulham, fdcouk: Fulham}
+  chelsea: {name: Chelsea, fdcouk: Chelsea, fdorg: Chelsea FC, espn: Chelsea, odds_api: Chelsea, kalshi: Chelsea, fpl: Chelsea}
+  coventry-city: {name: Coventry City, fdcouk: Coventry, fdorg: Coventry City FC, espn: Coventry City, odds_api: Coventry City, kalshi: Coventry, fpl: Coventry City}
+  crystal-palace: {name: Crystal Palace, fdcouk: Crystal Palace, fdorg: Crystal Palace FC, espn: Crystal Palace, odds_api: Crystal Palace, kalshi: Crystal Palace, fpl: Crystal Palace}
+  everton: {name: Everton, fdcouk: Everton, fdorg: Everton FC, espn: Everton, odds_api: Everton, kalshi: Everton, fpl: Everton}
+  fulham: {name: Fulham, fdcouk: Fulham, fdorg: Fulham FC, espn: Fulham, odds_api: Fulham, kalshi: Fulham, fpl: Fulham}
   huddersfield-town: {name: Huddersfield Town, fdcouk: Huddersfield}
-  hull-city: {name: Hull City, fdcouk: Hull}
-  ipswich-town: {name: Ipswich Town, fdcouk: Ipswich}
-  leeds-united: {name: Leeds United, fdcouk: Leeds}
+  hull-city: {name: Hull City, fdcouk: Hull, fdorg: Hull City AFC, espn: Hull City, odds_api: Hull City, kalshi: Hull City, fpl: Hull City}
+  ipswich-town: {name: Ipswich Town, fdcouk: Ipswich, fdorg: Ipswich Town FC, espn: Ipswich Town, odds_api: Ipswich Town, kalshi: Ipswich Town, fpl: Ipswich Town}
+  leeds-united: {name: Leeds United, fdcouk: Leeds, fdorg: Leeds United FC, espn: Leeds United, odds_api: Leeds United, kalshi: Leeds United, fpl: Leeds}
   leicester-city: {name: Leicester City, fdcouk: Leicester}
-  liverpool: {name: Liverpool, fdcouk: Liverpool}
+  liverpool: {name: Liverpool, fdcouk: Liverpool, fdorg: Liverpool FC, espn: Liverpool, odds_api: Liverpool, kalshi: Liverpool, fpl: Liverpool}
   luton-town: {name: Luton Town, fdcouk: Luton}
-  manchester-city: {name: Manchester City, fdcouk: Man City}
-  manchester-united: {name: Manchester United, fdcouk: Man United}
-  newcastle-united: {name: Newcastle United, fdcouk: Newcastle}
+  manchester-city: {name: Manchester City, fdcouk: Man City, fdorg: Manchester City FC, espn: Manchester City, odds_api: Manchester City, kalshi: Manchester City, fpl: Man City}
+  manchester-united: {name: Manchester United, fdcouk: Man United, fdorg: Manchester United FC, espn: Manchester United, odds_api: Manchester United, kalshi: Manchester United, fpl: Man Utd}
+  newcastle-united: {name: Newcastle United, fdcouk: Newcastle, fdorg: Newcastle United FC, espn: Newcastle United, odds_api: Newcastle United, kalshi: Newcastle, fpl: Newcastle}
   norwich-city: {name: Norwich City, fdcouk: Norwich}
-  nottingham-forest: {name: Nottingham Forest, fdcouk: Nott'm Forest}
+  nottingham-forest: {name: Nottingham Forest, fdcouk: Nott'm Forest, fdorg: Nottingham Forest FC, espn: Nottingham Forest, odds_api: Nottingham Forest, kalshi: Nottingham Forest, fpl: Nott'm Forest}
   sheffield-united: {name: Sheffield United, fdcouk: Sheffield United}
   southampton: {name: Southampton, fdcouk: Southampton}
   stoke-city: {name: Stoke City, fdcouk: Stoke}
-  sunderland: {name: Sunderland, fdcouk: Sunderland}
+  sunderland: {name: Sunderland, fdcouk: Sunderland, fdorg: Sunderland AFC, espn: Sunderland, odds_api: Sunderland, kalshi: Sunderland, fpl: Sunderland}
   swansea-city: {name: Swansea City, fdcouk: Swansea}
-  tottenham-hotspur: {name: Tottenham Hotspur, fdcouk: Tottenham}
+  tottenham-hotspur: {name: Tottenham Hotspur, fdcouk: Tottenham, fdorg: Tottenham Hotspur FC, espn: Tottenham Hotspur, odds_api: Tottenham Hotspur, kalshi: Tottenham, fpl: Spurs}
   watford: {name: Watford, fdcouk: Watford}
   west-bromwich-albion: {name: West Bromwich Albion, fdcouk: West Brom}
   west-ham-united: {name: West Ham United, fdcouk: West Ham}
   wolverhampton-wanderers: {name: Wolverhampton Wanderers, fdcouk: Wolves}
 LALIGA:
-  alaves: {name: Alaves, fdcouk: Alaves}
+  alaves: {name: Alaves, fdcouk: Alaves, fdorg: Deportivo Alavés, espn: Alavés, odds_api: Alavés, kalshi: Alaves}
   almeria: {name: Almeria, fdcouk: Almeria}
-  athletic-club: {name: Athletic Club, fdcouk: Ath Bilbao}
-  atletico-madrid: {name: Atletico Madrid, fdcouk: Ath Madrid}
-  barcelona: {name: Barcelona, fdcouk: Barcelona}
+  athletic-club: {name: Athletic Club, fdcouk: Ath Bilbao, fdorg: Athletic Club, espn: Athletic Club, odds_api: Athletic Bilbao, kalshi: Bilbao}
+  atletico-madrid: {name: Atletico Madrid, fdcouk: Ath Madrid, fdorg: Club Atlético de Madrid, espn: Atlético Madrid, odds_api: Atlético Madrid, kalshi: Atletico}
+  barcelona: {name: Barcelona, fdcouk: Barcelona, fdorg: FC Barcelona, espn: Barcelona, odds_api: Barcelona, kalshi: Barcelona}
   cadiz: {name: Cadiz, fdcouk: Cadiz}
-  celta-vigo: {name: Celta Vigo, fdcouk: Celta}
-  deportivo-la-coruna: {name: Deportivo La Coruna, fdcouk: La Coruna}
+  celta-vigo: {name: Celta Vigo, fdcouk: Celta, fdorg: RC Celta de Vigo, espn: Celta Vigo, odds_api: Celta Vigo, kalshi: Celta Vigo}
+  deportivo-la-coruna: {name: Deportivo La Coruna, fdcouk: La Coruna, fdorg: RC Deportivo La Coruña, espn: Deportivo, odds_api: Deportivo La Coruña, kalshi: Deportivo De La Coruna}
   eibar: {name: Eibar, fdcouk: Eibar}
-  elche: {name: Elche, fdcouk: Elche}
-  espanyol: {name: Espanyol, fdcouk: Espanol}
-  getafe: {name: Getafe, fdcouk: Getafe}
+  elche: {name: Elche, fdcouk: Elche, fdorg: Elche CF, espn: Elche, odds_api: Elche CF, kalshi: Elche}
+  espanyol: {name: Espanyol, fdcouk: Espanol, fdorg: RCD Espanyol de Barcelona, espn: Espanyol, odds_api: Espanyol, kalshi: Espanyol}
+  getafe: {name: Getafe, fdcouk: Getafe, fdorg: Getafe CF, espn: Getafe, odds_api: Getafe, kalshi: Getafe}
   girona: {name: Girona, fdcouk: Girona}
   granada: {name: Granada, fdcouk: Granada}
   huesca: {name: Huesca, fdcouk: Huesca}
   las-palmas: {name: Las Palmas, fdcouk: Las Palmas}
   leganes: {name: Leganes, fdcouk: Leganes}
-  levante: {name: Levante, fdcouk: Levante}
-  malaga: {name: Malaga, fdcouk: Malaga}
+  levante: {name: Levante, fdcouk: Levante, fdorg: Levante UD, espn: Levante, odds_api: Levante, kalshi: Levante}
+  malaga: {name: Malaga, fdcouk: Malaga, fdorg: Málaga CF, espn: Málaga, odds_api: Málaga, kalshi: Malaga}
   mallorca: {name: Mallorca, fdcouk: Mallorca}
-  osasuna: {name: Osasuna, fdcouk: Osasuna}
-  racing-santander: {name: Racing Santander, fdcouk: Santander}
-  rayo-vallecano: {name: Rayo Vallecano, fdcouk: Vallecano}
-  real-betis: {name: Real Betis, fdcouk: Betis}
-  real-madrid: {name: Real Madrid, fdcouk: Real Madrid}
+  osasuna: {name: Osasuna, fdcouk: Osasuna, fdorg: CA Osasuna, espn: Osasuna, odds_api: CA Osasuna, kalshi: Osasuna}
+  racing-santander: {name: Racing Santander, fdcouk: Santander, fdorg: Real Racing Club de Santander, espn: Racing Santander, odds_api: Real Racing Club de Santander, kalshi: Santander}
+  rayo-vallecano: {name: Rayo Vallecano, fdcouk: Vallecano, fdorg: Rayo Vallecano de Madrid, espn: Rayo Vallecano, odds_api: Rayo Vallecano, kalshi: Vallecano}
+  real-betis: {name: Real Betis, fdcouk: Betis, fdorg: Real Betis Balompié, espn: Real Betis, odds_api: Real Betis, kalshi: Real Betis}
+  real-madrid: {name: Real Madrid, fdcouk: Real Madrid, fdorg: Real Madrid CF, espn: Real Madrid, odds_api: Real Madrid, kalshi: Real Madrid}
   real-oviedo: {name: Real Oviedo, fdcouk: Oviedo}
-  real-sociedad: {name: Real Sociedad, fdcouk: Sociedad}
+  real-sociedad: {name: Real Sociedad, fdcouk: Sociedad, fdorg: Real Sociedad de Fútbol, espn: Real Sociedad, odds_api: Real Sociedad, kalshi: Real Sociedad}
   real-valladolid: {name: Real Valladolid, fdcouk: Valladolid}
-  sevilla: {name: Sevilla, fdcouk: Sevilla}
-  valencia: {name: Valencia, fdcouk: Valencia}
-  villarreal: {name: Villarreal, fdcouk: Villarreal}
+  sevilla: {name: Sevilla, fdcouk: Sevilla, fdorg: Sevilla FC, espn: Sevilla, odds_api: Sevilla, kalshi: Sevilla}
+  valencia: {name: Valencia, fdcouk: Valencia, fdorg: Valencia CF, espn: Valencia, odds_api: Valencia, kalshi: Valencia}
+  villarreal: {name: Villarreal, fdcouk: Villarreal, fdorg: Villarreal CF, espn: Villarreal, odds_api: Villarreal, kalshi: Villarreal}
 BUN:
   arminia-bielefeld: {name: Arminia Bielefeld, fdcouk: Bielefeld}
-  augsburg: {name: Augsburg, fdcouk: Augsburg}
-  bayer-leverkusen: {name: Bayer Leverkusen, fdcouk: Leverkusen}
-  bayern-munich: {name: Bayern Munich, fdcouk: Bayern Munich}
+  augsburg: {name: Augsburg, fdcouk: Augsburg, fdorg: FC Augsburg, espn: FC Augsburg, odds_api: Augsburg, kalshi: Augsburg}
+  bayer-leverkusen: {name: Bayer Leverkusen, fdcouk: Leverkusen, fdorg: Bayer 04 Leverkusen, espn: Bayer Leverkusen, odds_api: Bayer Leverkusen, kalshi: Leverkusen}
+  bayern-munich: {name: Bayern Munich, fdcouk: Bayern Munich, fdorg: FC Bayern München, espn: Bayern Munich, odds_api: Bayern Munich, kalshi: Bayern Munich}
   bochum: {name: Bochum, fdcouk: Bochum}
-  borussia-dortmund: {name: Borussia Dortmund, fdcouk: Dortmund}
-  borussia-monchengladbach: {name: Borussia Monchengladbach, fdcouk: M'gladbach}
+  borussia-dortmund: {name: Borussia Dortmund, fdcouk: Dortmund, fdorg: Borussia Dortmund, espn: Borussia Dortmund, odds_api: Borussia Dortmund, kalshi: Dortmund}
+  borussia-monchengladbach: {name: Borussia Monchengladbach, fdcouk: M'gladbach, fdorg: Borussia Mönchengladbach, espn: Borussia Mönchengladbach, odds_api: Borussia Monchengladbach, kalshi: M´gladbach}
   darmstadt: {name: Darmstadt, fdcouk: Darmstadt}
-  eintracht-frankfurt: {name: Eintracht Frankfurt, fdcouk: Ein Frankfurt}
-  fc-koln: {name: FC Koln, fdcouk: FC Koln}
+  eintracht-frankfurt: {name: Eintracht Frankfurt, fdcouk: Ein Frankfurt, fdorg: Eintracht Frankfurt, espn: Eintracht Frankfurt, odds_api: Eintracht Frankfurt, kalshi: Frankfurt}
+  fc-koln: {name: FC Koln, fdcouk: FC Koln, fdorg: 1. FC Köln, espn: FC Cologne, odds_api: 1. FC Köln, kalshi: FC Köln}
   fortuna-dusseldorf: {name: Fortuna Dusseldorf, fdcouk: Fortuna Dusseldorf}
-  freiburg: {name: Freiburg, fdcouk: Freiburg}
+  freiburg: {name: Freiburg, fdcouk: Freiburg, fdorg: SC Freiburg, espn: SC Freiburg, odds_api: SC Freiburg, kalshi: Freiburg}
   greuther-furth: {name: Greuther Furth, fdcouk: Greuther Furth}
-  hamburger-sv: {name: Hamburger SV, fdcouk: Hamburg}
+  hamburger-sv: {name: Hamburger SV, fdcouk: Hamburg, fdorg: Hamburger SV, espn: Hamburg SV, odds_api: Hamburger SV, kalshi: Hamburg}
   hannover-96: {name: Hannover 96, fdcouk: Hannover}
   heidenheim: {name: Heidenheim, fdcouk: Heidenheim}
   hertha-berlin: {name: Hertha Berlin, fdcouk: Hertha}
-  hoffenheim: {name: Hoffenheim, fdcouk: Hoffenheim}
+  hoffenheim: {name: Hoffenheim, fdcouk: Hoffenheim, fdorg: TSG 1899 Hoffenheim, espn: TSG Hoffenheim, odds_api: TSG Hoffenheim, kalshi: Hoffenheim}
   holstein-kiel: {name: Holstein Kiel, fdcouk: Holstein Kiel}
-  mainz-05: {name: Mainz 05, fdcouk: Mainz}
+  mainz-05: {name: Mainz 05, fdcouk: Mainz, fdorg: 1. FSV Mainz 05, espn: Mainz, odds_api: FSV Mainz 05, kalshi: Mainz}
   nurnberg: {name: Nurnberg, fdcouk: Nurnberg}
-  paderborn: {name: Paderborn, fdcouk: Paderborn}
-  rb-leipzig: {name: RB Leipzig, fdcouk: RB Leipzig}
-  sv-elversberg: {name: SV Elversberg, fdcouk: Elversberg}
-  schalke-04: {name: Schalke 04, fdcouk: Schalke 04}
+  paderborn: {name: Paderborn, fdcouk: Paderborn, fdorg: SC Paderborn 07, espn: SC Paderborn 07, odds_api: SC Paderborn, kalshi: Paderborn}
+  rb-leipzig: {name: RB Leipzig, fdcouk: RB Leipzig, fdorg: RB Leipzig, espn: RB Leipzig, odds_api: RB Leipzig, kalshi: Leipzig}
+  sv-elversberg: {name: SV Elversberg, fdcouk: Elversberg, fdorg: SV 07 Elversberg, espn: SV Elversberg, odds_api: Elversberg, kalshi: Elversberg}
+  schalke-04: {name: Schalke 04, fdcouk: Schalke 04, fdorg: FC Schalke 04, espn: Schalke 04, odds_api: FC Schalke 04, kalshi: Schalke}
   st-pauli: {name: St Pauli, fdcouk: St Pauli}
-  stuttgart: {name: Stuttgart, fdcouk: Stuttgart}
-  union-berlin: {name: Union Berlin, fdcouk: Union Berlin}
-  werder-bremen: {name: Werder Bremen, fdcouk: Werder Bremen}
+  stuttgart: {name: Stuttgart, fdcouk: Stuttgart, fdorg: VfB Stuttgart, espn: VfB Stuttgart, odds_api: VfB Stuttgart, kalshi: Stuttgart}
+  union-berlin: {name: Union Berlin, fdcouk: Union Berlin, fdorg: 1. FC Union Berlin, espn: 1. FC Union Berlin, odds_api: Union Berlin, kalshi: Union Berlin}
+  werder-bremen: {name: Werder Bremen, fdcouk: Werder Bremen, fdorg: SV Werder Bremen, espn: Werder Bremen, odds_api: Werder Bremen, kalshi: Bremen}
   wolfsburg: {name: Wolfsburg, fdcouk: Wolfsburg}
 SERIEA:
-  ac-milan: {name: AC Milan, fdcouk: Milan}
-  atalanta: {name: Atalanta, fdcouk: Atalanta}
+  ac-milan: {name: AC Milan, fdcouk: Milan, fdorg: AC Milan, espn: AC Milan, odds_api: AC Milan, kalshi: Milan}
+  atalanta: {name: Atalanta, fdcouk: Atalanta, fdorg: Atalanta BC, espn: Atalanta, odds_api: Atalanta BC, kalshi: Atalanta}
   benevento: {name: Benevento, fdcouk: Benevento}
-  bologna: {name: Bologna, fdcouk: Bologna}
+  bologna: {name: Bologna, fdcouk: Bologna, fdorg: Bologna FC 1909, espn: Bologna, odds_api: Bologna, kalshi: Bologna}
   brescia: {name: Brescia, fdcouk: Brescia}
-  cagliari: {name: Cagliari, fdcouk: Cagliari}
+  cagliari: {name: Cagliari, fdcouk: Cagliari, fdorg: Cagliari Calcio, espn: Cagliari, odds_api: Cagliari, kalshi: Cagliari}
   chievo: {name: Chievo, fdcouk: Chievo}
-  como: {name: Como, fdcouk: Como}
+  como: {name: Como, fdcouk: Como, fdorg: Como 1907, espn: Como, odds_api: Como, kalshi: Como}
   cremonese: {name: Cremonese, fdcouk: Cremonese}
   crotone: {name: Crotone, fdcouk: Crotone}
   empoli: {name: Empoli, fdcouk: Empoli}
-  fiorentina: {name: Fiorentina, fdcouk: Fiorentina}
-  frosinone: {name: Frosinone, fdcouk: Frosinone}
-  genoa: {name: Genoa, fdcouk: Genoa}
+  fiorentina: {name: Fiorentina, fdcouk: Fiorentina, fdorg: ACF Fiorentina, espn: Fiorentina, odds_api: Fiorentina, kalshi: Fiorentina}
+  frosinone: {name: Frosinone, fdcouk: Frosinone, fdorg: Frosinone Calcio, espn: Frosinone, odds_api: Frosinone, kalshi: Frosinone}
+  genoa: {name: Genoa, fdcouk: Genoa, fdorg: Genoa CFC, espn: Genoa, odds_api: Genoa, kalshi: Genoa}
   hellas-verona: {name: Hellas Verona, fdcouk: Verona}
-  inter: {name: Inter, fdcouk: Inter}
-  juventus: {name: Juventus, fdcouk: Juventus}
-  lazio: {name: Lazio, fdcouk: Lazio}
-  lecce: {name: Lecce, fdcouk: Lecce}
-  monza: {name: Monza, fdcouk: Monza}
-  napoli: {name: Napoli, fdcouk: Napoli}
-  parma: {name: Parma, fdcouk: Parma}
+  inter: {name: Inter, fdcouk: Inter, fdorg: FC Internazionale Milano, espn: Internazionale, odds_api: Inter Milan, kalshi: Inter}
+  juventus: {name: Juventus, fdcouk: Juventus, fdorg: Juventus FC, espn: Juventus, odds_api: Juventus, kalshi: Juventus}
+  lazio: {name: Lazio, fdcouk: Lazio, fdorg: SS Lazio, espn: Lazio, odds_api: Lazio, kalshi: Lazio}
+  lecce: {name: Lecce, fdcouk: Lecce, fdorg: US Lecce, espn: Lecce, odds_api: Lecce, kalshi: Lecce}
+  monza: {name: Monza, fdcouk: Monza, fdorg: AC Monza, espn: Monza, odds_api: Monza, kalshi: Monza}
+  napoli: {name: Napoli, fdcouk: Napoli, fdorg: SSC Napoli, espn: Napoli, odds_api: Napoli, kalshi: Napoli}
+  parma: {name: Parma, fdcouk: Parma, fdorg: Parma Calcio 1913, espn: Parma, odds_api: Parma, kalshi: Parma Calcio}
   pisa: {name: Pisa, fdcouk: Pisa}
-  roma: {name: Roma, fdcouk: Roma}
+  roma: {name: Roma, fdcouk: Roma, fdorg: AS Roma, espn: AS Roma, odds_api: AS Roma, kalshi: Roma}
   spal: {name: SPAL, fdcouk: Spal}
   salernitana: {name: Salernitana, fdcouk: Salernitana}
   sampdoria: {name: Sampdoria, fdcouk: Sampdoria}
-  sassuolo: {name: Sassuolo, fdcouk: Sassuolo}
+  sassuolo: {name: Sassuolo, fdcouk: Sassuolo, fdorg: US Sassuolo Calcio, espn: Sassuolo, odds_api: Sassuolo, kalshi: Sassuolo}
   spezia: {name: Spezia, fdcouk: Spezia}
-  torino: {name: Torino, fdcouk: Torino}
-  udinese: {name: Udinese, fdcouk: Udinese}
-  venezia: {name: Venezia, fdcouk: Venezia}
+  torino: {name: Torino, fdcouk: Torino, fdorg: Torino FC, espn: Torino, odds_api: Torino, kalshi: Torino}
+  udinese: {name: Udinese, fdcouk: Udinese, fdorg: Udinese Calcio, espn: Udinese, odds_api: Udinese, kalshi: Udinese}
+  venezia: {name: Venezia, fdcouk: Venezia, fdorg: Venezia FC, espn: Venezia, odds_api: Venezia, kalshi: Venezia}
 LIGUE1:
   ajaccio: {name: Ajaccio, fdcouk: Ajaccio}
   amiens: {name: Amiens, fdcouk: Amiens}
-  angers: {name: Angers, fdcouk: Angers}
-  auxerre: {name: Auxerre, fdcouk: Auxerre}
+  angers: {name: Angers, fdcouk: Angers, fdorg: Angers SCO, espn: Angers, odds_api: Angers, kalshi: Angers}
+  auxerre: {name: Auxerre, fdcouk: Auxerre, fdorg: AJ Auxerre, espn: AJ Auxerre, odds_api: Auxerre, kalshi: Auxerre}
   bordeaux: {name: Bordeaux, fdcouk: Bordeaux}
-  brest: {name: Brest, fdcouk: Brest}
+  brest: {name: Brest, fdcouk: Brest, fdorg: Stade Brestois 29, espn: Brest, odds_api: Brest, kalshi: Stade Brest 29}
   caen: {name: Caen, fdcouk: Caen}
   clermont-foot: {name: Clermont Foot, fdcouk: Clermont}
   dijon: {name: Dijon, fdcouk: Dijon}
   guingamp: {name: Guingamp, fdcouk: Guingamp}
-  le-havre: {name: Le Havre, fdcouk: Le Havre}
-  le-mans: {name: Le Mans, fdcouk: Le Mans}
-  lens: {name: Lens, fdcouk: Lens}
-  lille: {name: Lille, fdcouk: Lille}
-  lorient: {name: Lorient, fdcouk: Lorient}
-  lyon: {name: Lyon, fdcouk: Lyon}
-  marseille: {name: Marseille, fdcouk: Marseille}
+  le-havre: {name: Le Havre, fdcouk: Le Havre, fdorg: Le Havre AC, espn: Le Havre AC, odds_api: Le Havre, kalshi: Le Havre}
+  le-mans: {name: Le Mans, fdcouk: Le Mans, fdorg: Le Mans FC, espn: Le Mans, odds_api: Le Mans FC, kalshi: Le Mans}
+  lens: {name: Lens, fdcouk: Lens, fdorg: Racing Club de Lens, espn: Lens, odds_api: RC Lens, kalshi: Lens}
+  lille: {name: Lille, fdcouk: Lille, fdorg: Lille OSC, espn: Lille, odds_api: Lille, kalshi: Lille}
+  lorient: {name: Lorient, fdcouk: Lorient, fdorg: FC Lorient, espn: Lorient, odds_api: Lorient, kalshi: Lorient}
+  lyon: {name: Lyon, fdcouk: Lyon, fdorg: Olympique Lyonnais, espn: Lyon, odds_api: Lyon, kalshi: Lyon}
+  marseille: {name: Marseille, fdcouk: Marseille, fdorg: Olympique de Marseille, espn: Marseille, odds_api: Marseille, kalshi: Marseille}
   metz: {name: Metz, fdcouk: Metz}
-  monaco: {name: Monaco, fdcouk: Monaco}
+  monaco: {name: Monaco, fdcouk: Monaco, fdorg: AS Monaco FC, espn: AS Monaco, odds_api: AS Monaco, kalshi: Monaco}
   montpellier: {name: Montpellier, fdcouk: Montpellier}
   nantes: {name: Nantes, fdcouk: Nantes}
-  nice: {name: Nice, fdcouk: Nice}
+  nice: {name: Nice, fdcouk: Nice, fdorg: OGC Nice, espn: Nice, odds_api: Nice, kalshi: Nice}
   nimes: {name: Nimes, fdcouk: Nimes}
-  paris-fc: {name: Paris FC, fdcouk: Paris FC}
-  paris-saint-germain: {name: Paris Saint-Germain, fdcouk: Paris SG}
+  paris-fc: {name: Paris FC, fdcouk: Paris FC, fdorg: Paris FC, espn: Paris FC, odds_api: Paris FC, kalshi: Paris FC}
+  paris-saint-germain: {name: Paris Saint-Germain, fdcouk: Paris SG, fdorg: Paris Saint-Germain FC, espn: Paris Saint-Germain, odds_api: Paris Saint Germain, kalshi: PSG}
   reims: {name: Reims, fdcouk: Reims}
-  rennes: {name: Rennes, fdcouk: Rennes}
+  rennes: {name: Rennes, fdcouk: Rennes, fdorg: Stade Rennais FC 1901, espn: Stade Rennais, odds_api: Rennes, kalshi: Stade Rennais}
   saint-etienne: {name: Saint-Etienne, fdcouk: St Etienne}
-  strasbourg: {name: Strasbourg, fdcouk: Strasbourg}
-  toulouse: {name: Toulouse, fdcouk: Toulouse}
-  troyes: {name: Troyes, fdcouk: Troyes}
+  strasbourg: {name: Strasbourg, fdcouk: Strasbourg, fdorg: RC Strasbourg Alsace, espn: Strasbourg, odds_api: Strasbourg, kalshi: Strasbourg Alsace}
+  toulouse: {name: Toulouse, fdcouk: Toulouse, fdorg: Toulouse FC, espn: Toulouse, odds_api: Toulouse, kalshi: Toulouse}
+  troyes: {name: Troyes, fdcouk: Troyes, fdorg: ES Troyes AC, espn: Troyes, odds_api: Troyes, kalshi: Troyes}

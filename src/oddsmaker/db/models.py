@@ -122,6 +122,33 @@ class OddsSnapshot(Base):
     home: Mapped[float | None] = mapped_column(Float)
     draw: Mapped[float | None] = mapped_column(Float)
     away: Mapped[float | None] = mapped_column(Float)
+    # Bid-ask spread per outcome in dollars (exchange prices such as Kalshi only; NULL otherwise).
+    # home/draw/away then hold 1/midpoint as decimal odds.
+    spread_home: Mapped[float | None] = mapped_column(Float)
+    spread_draw: Mapped[float | None] = mapped_column(Float)
+    spread_away: Mapped[float | None] = mapped_column(Float)
+
+
+class Lineup(Base):
+    """One player in a confirmed lineup snapshot. Append-only: a changed lineup is a new snapshot
+    (new taken_at), never an edit."""
+
+    __tablename__ = "lineups"
+    __table_args__ = (
+        UniqueConstraint("match_id", "team_id", "source", "player_ref", "taken_at",
+                         name="uq_lineup_player"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    match_id: Mapped[int] = mapped_column(ForeignKey("matches.id"), index=True)
+    team_id: Mapped[str] = mapped_column(ForeignKey("teams.id"), index=True)
+    player: Mapped[str] = mapped_column(String(128))
+    player_ref: Mapped[str] = mapped_column(String(64))  # the source's player id
+    position: Mapped[str | None] = mapped_column(String(32))
+    starter: Mapped[bool] = mapped_column(Boolean)
+    formation: Mapped[str | None] = mapped_column(String(16))
+    source: Mapped[str] = mapped_column(String(32))
+    taken_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
 
 class Injury(Base):
@@ -153,6 +180,10 @@ class Prediction(Base):
     p_sharp_h: Mapped[float | None] = mapped_column(Float)
     p_sharp_d: Mapped[float | None] = mapped_column(Float)
     p_sharp_a: Mapped[float | None] = mapped_column(Float)
+    # Which sharp price p_sharp is ("odds_api:pinnacle" / "kalshi:kalshi") and when it was taken,
+    # so the site can show "fair odds as of ...". Added 2026-11-19 (user decision).
+    sharp_source: Mapped[str | None] = mapped_column(String(32))
+    sharp_taken_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     p_final_h: Mapped[float] = mapped_column(Float)
     p_final_d: Mapped[float] = mapped_column(Float)
     p_final_a: Mapped[float] = mapped_column(Float)

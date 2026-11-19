@@ -22,6 +22,7 @@ Checks:
    - Pinnacle: 1.01–1.06 (strict; don't widen).
    - Betfair Exchange: 0.98–1.05 (near-zero-margin market; small dips below 1.00 are normal).
    - `market_max` (best price across many books, not a bookmaker): 0.90–1.05.
+   - `kalshi` (exchange midpoints, no margin): 0.95–1.05.
    - Every other bookmaker, including `market_avg`: 1.00–1.15.
    Result: PASS if no violations, WARN if violations are under 0.5% of snapshots (isolated feed errors are
    expected in scraped odds; they stay in the append-only history and are filtered before devigging), FAIL at

@@ -53,6 +53,34 @@ may be changed because of how it performed on 2024/25 or later matches.
 - Any future exception must be recorded here with its date and reason, and results from before it must
   not be mixed with results after it.
 
+### Exception 1 (2026-11-19): sharp-price age limit for value-bet decisions
+
+- **Decision (project owner, 2026-11-19), made on principle, not from results.** No live result existed yet
+  (the first live predictions were made the same day, before any of those matches kicked off), and no
+  backtest number was looked at for this change.
+- **Rule, value-bet decisions only:** a sharp price may judge a book's price only if it was taken within
+  2 hours of that book price, on either side (before or after it, but always before the moment of the
+  decision). Pinnacle first; otherwise a Kalshi midpoint taken within 2 hours whose three
+  spreads are all ≤ 6¢; if neither exists, no pick for that outcome (flag `no_fresh_sharp`). The judging
+  sharp price is used everywhere in the bet rule: p_final for the decision = w × p_model + (1 − w) ×
+  p_sharp(decision), EV = p_final × price − 1, the 0.08 gap is measured against it, and the stake uses it.
+- **Display is unchanged:** fair odds keep using the latest sharp price in the usual order, whatever its age.
+  Its source and timestamp are now stored on each prediction (`predictions.sharp_source`,
+  `predictions.sharp_taken_at`) so the site can show "as of".
+- **Why:** a stale sharp price (e.g. a Pinnacle opening price days old) compared with a fresh book price
+  measures line movement, not value. The old order (Pinnacle regardless of age) was raised by the
+  leakage-auditor on 2026-11-19 as a correctness risk, not a leak.
+- **Unchanged:** Shin devig, the Pinnacle-then-Kalshi order, the blend and w = 0, MIN_EV = 3%, the 0.08 gap,
+  quarter Kelly with the 2% cap. The backtest is unaffected: it has no live snapshots, and its football-data.co.uk
+  pre-close sharp and book prices come from the same collection time.
+- **Live and backtest decisions now differ.** The backtest's bet rule has no age check (its football-data.co.uk
+  sharp and book prices share one collection time). Don't compare live EV/ROI with the frozen backtest's as if
+  they came from the same rule; report them separately (as the freeze already requires).
+- **Effective from** the first `price_upcoming` run after commit "Phase 4: live data" (2026-11-19). No live
+  pick existed before it (0 picks), so there are no earlier live results to keep separate.
+- Code: `features/live.decision_sharp` (`DECISION_MAX_AGE`, `DECISION_MAX_SPREAD`) and
+  `jobs/price_upcoming.price_matches`; tests in `tests/test_price_upcoming.py`.
+
 ## Leakage audit
 
 The `leakage-auditor` subagent reviewed the pricing backtest twice on 2026-11-16, before and after the

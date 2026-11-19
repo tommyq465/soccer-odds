@@ -53,3 +53,51 @@ robots.txt and any terms or footer page and update this section.** If they forbi
 - At least 3 s between requests, and robots.txt is checked.
 - No requests when the cache is fresh; completed seasons cached forever, the current season at most once a day.
 - The run stops on the first failure.
+
+## Live JSON APIs (Phase 4, checked 2026-11-19)
+
+These are APIs, not HTML pages. All live calls go through `src/oddsmaker/ingest/api.py`: our descriptive
+User-Agent, at least 3 s between calls to the same API, and a file cache (`data/cache/api/<source>/`) so a
+re-run inside the cache window makes no request. Secrets (the Odds API key, the football-data.org token) never
+appear in logs, exception messages or cache file names.
+
+| Source | robots.txt (2026-11-19) | Calls per run | Cache |
+|---|---|---|---|
+| football-data.org v4 | 404 (none) | 2 (`/v4/matches`, 5 competitions, window split in ≤10-day chunks) | 30 min |
+| ESPN site API | 403 Access Denied (the API host serves no robots file) | 1 per league per US-Eastern match date (~31 for the 12-day window) + 1 summary per match about to kick off | 6 h scoreboard, 10 min summary |
+| FPL API | returns the site's HTML page (no robots rules for the API) | 1 | 1 h |
+| Kalshi trade API | 404 (none) | 1 series discovery a day + 1 per league | 1 day / 5 min |
+| The Odds API | n/a (paid-per-call API with a free tier) | 5 free `/events` + only the odds calls the budget rules allow | 10 min events; odds never cached |
+
+**football-data.org.** Free tier: 10 calls/min with an `X-Auth-Token`. The docs ask clients to read the
+rate-limit headers; confirmed on a live v4 response: `X-Requests-Available-Minute` and `X-RequestCounter-Reset`.
+The client waits for the reset when one call or fewer is left and backs off on HTTP 429. Verified behaviour:
+`dateTo` is exclusive, and `dateTo - dateFrom` may be at most 10 days (HTTP 400 otherwise). Usage guidance on
+the docs: avoid crawling loops and polling more often than data changes. No terms of use on the documentation
+pages; check https://www.football-data.org/ terms before Phase 6 publishes derived data.
+
+**ESPN.** Undocumented public API used by ESPN's own site. `scoreboard?dates=YYYYMMDD` takes one date (a range
+returns HTTP 400). Schema surprises are logged and skipped, never fatal. Only used for fixture cross-checks and
+confirmed lineups.
+*robots.txt decision (2026-11-19):* `site.api.espn.com/robots.txt` answers 403 Access Denied, i.e. the JSON API
+host publishes no crawler rules (our HTML client `ingest/http.py` would treat a 403 as "disallow", but that client
+is for HTML pages). CLAUDE.md lists this API as an approved source, and our use is small and polite: about
+30 scoreboard calls per fixtures run cached 6 h, plus one summary per match in the hour before kickoff, 3 s
+apart, failing gracefully. If ESPN ever publishes rules for this host, or the volume needs to grow, re-check.
+
+**FPL.** `bootstrap-static` is the public endpoint the official game's site uses. One call per run.
+
+**Kalshi.** Public market data, no key. Game series found by `tags=Soccer` and exact title
+(see `ingest/kalshi.py`). Kalshi is a CFTC-regulated exchange, not a sportsbook; we read prices only.
+About 6 calls per run (1 discovery call a day + 1 events call per league). Kalshi's published rate limit for
+unauthenticated market data is not yet recorded here: confirm it before Phase 6 schedules the job, and keep
+the schedule at 30 minutes or slower.
+
+**The Odds API.** Free plan, 500 credits/month; our hard budget is 400 (see CLAUDE.md and `ingest/odds_api.py`).
+Pinnacle confirmed available on 2026-11-19 (all 20 upcoming EPL events had a Pinnacle h2h price). Credits used
+on 2026-11-19: 1 Pinnacle availability check, 5 `/participants` calls (one per league, to map every team name
+exactly instead of guessing), 5 opening pulls = 11 of this month's 400. The /participants calls were one-off
+and made outside the job's guard; no code calls that endpoint. Every call is logged to
+`data/odds_api_usage.jsonl`. Expected use with a 30-min cron (free-tier-guard simulation, 2026-11-19, after the
+per-league dedupe fix): about 175 credits per 30 days (~22 opening + ~150 pre-close pulls, one per kickoff
+window); ~40 windows/week would be about 200.

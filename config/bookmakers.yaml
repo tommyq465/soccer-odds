@@ -1,0 +1,30 @@
+# Bookmakers requested from The Odds API (`bookmakers=` parameter, h2h market only).
+# At most 10 keys, so every odds call costs exactly 1 credit (CLAUDE.md "The Odds API budget").
+#
+# sharp: the devig reference for p_sharp. Not a legal book in Indiana, so it is never shown as a
+#   "best available price" or used for a pick.
+# books: US sportsbooks with an Indiana online (mobile) go-live authorization from the Indiana Gaming
+#   Commission that The Odds API serves on the free plan.
+#
+# Sources (checked 2026-11-19):
+# - IGC "Mobile Go Live Authorization":
+#   https://www.in.gov/igc/sports-wagering-and-paid-fantasy-sports/mobile-go-live-authorization
+#   Lists authorization documents per brand with no current-status column; only Caesars Interactive
+#   Entertainment is marked relinquished (2021). A brand that has left the market simply returns no
+#   prices, which is harmless.
+# - The Odds API bookmaker keys: https://the-odds-api.com/sports-odds-data/bookmaker-apis.html
+#
+# Left out:
+# - williamhill_us (Caesars Sportsbook) and fanatics: authorized in Indiana, but The Odds API lists
+#   them as paid subscriptions only.
+# - bet365, Betway, Unibet, PointsBet, Barstool/theScore legacy names, Smarkets, BetAmerica,
+#   MaximBet, WSI: no US key on The Odds API (or the brand is defunct/rebranded).
+sharp: pinnacle
+books:
+  - draftkings     # DraftKings
+  - fanduel        # FanDuel
+  - betmgm         # BetMGM
+  - betrivers      # BetRivers (Rush Street Interactive)
+  - espnbet        # theScore Bet (formerly ESPN Bet; IGC "theScore")
+  - hardrockbet    # Hard Rock Bet (IGC "Hard Rock Digital"; this key is the Indiana feed)
+  - ballybet       # Bally Bet

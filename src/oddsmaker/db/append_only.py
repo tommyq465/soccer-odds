@@ -1,4 +1,4 @@
-"""Append-only enforcement for history tables (odds_snapshots, predictions).
+"""Append-only enforcement for history tables (odds_snapshots, predictions, lineups).
 
 Two layers:
 1. Insert-only write helpers (`insert_odds_snapshots`, `insert_predictions`) that ingest jobs must
@@ -18,9 +18,9 @@ from sqlalchemy import event, inspect
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
-from oddsmaker.db.models import OddsSnapshot, Prediction
+from oddsmaker.db.models import Lineup, OddsSnapshot, Prediction
 
-APPEND_ONLY_MODELS = (OddsSnapshot, Prediction)
+APPEND_ONLY_MODELS = (OddsSnapshot, Prediction, Lineup)
 APPEND_ONLY_TABLES = frozenset(m.__tablename__ for m in APPEND_ONLY_MODELS)
 
 
@@ -58,6 +58,7 @@ def dialect_insert(session: Session, model):
 
 
 _ODDS_COLS = ("match_id", "source", "bookmaker", "kind", "taken_at", "home", "draw", "away")
+_SPREAD_COLS = ("spread_home", "spread_draw", "spread_away")  # optional
 
 
 def insert_odds_snapshots(
@@ -67,7 +68,8 @@ def insert_odds_snapshots(
 
     Returns the number of rows actually inserted.
     """
-    rows = [{c: r[c] for c in _ODDS_COLS} for r in rows]
+    rows = [{**{c: r[c] for c in _ODDS_COLS}, **{c: r.get(c) for c in _SPREAD_COLS}}
+            for r in rows]
     inserted = 0
     for i in range(0, len(rows), chunk):
         stmt = (
@@ -93,3 +95,22 @@ def insert_predictions(session: Session, predictions: Iterable[Prediction]) -> i
         n += 1
     session.flush()
     return n
+
+
+_LINEUP_COLS = ("match_id", "team_id", "player", "player_ref", "position", "starter",
+                "formation", "source", "taken_at")
+
+
+def insert_lineups(session: Session, rows: Iterable[Mapping[str, Any]]) -> int:
+    """Insert lineup rows; an existing (match, team, source, player, taken_at) is left untouched."""
+    rows = [{c: r.get(c) for c in _LINEUP_COLS} for r in rows]
+    if not rows:
+        return 0
+    stmt = (
+        dialect_insert(session, Lineup)
+        .values(rows)
+        .on_conflict_do_nothing(
+            index_elements=["match_id", "team_id", "source", "player_ref", "taken_at"]
+        )
+    )
+    return session.execute(stmt).rowcount or 0

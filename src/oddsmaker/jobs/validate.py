@@ -33,6 +33,7 @@ OVERROUND_BOUNDS = {
     "pinnacle": (1.01, 1.06),
     "betfair_exchange": (0.98, 1.05),
     "market_max": (0.90, 1.05),
+    "kalshi": (0.95, 1.05),  # exchange midpoints: no margin, sums near 1 (same bounds as check 4c)
 }
 DEFAULT_OVERROUND = (1.00, 1.15)
 ODDS_MIN, ODDS_MAX = 1.01, 100.0
@@ -102,6 +103,63 @@ def check_teams_current(engine: Engine) -> Check:
                  f"season {cur}: " + ", ".join(f"{lg}={n}" for lg, n in rows), bad)
 
 
+def _check_live_names(resolver) -> list[str]:
+    """Team names in cached live-API responses (data/cache/api/<source>/)."""
+    seen = []
+    api = CACHE_DIR / "api"
+    by_fdorg = {lg.fdorg: code for code, lg in LEAGUES.items()}
+    by_espn = {lg.espn: code for code, lg in LEAGUES.items()}
+    by_odds = {lg.odds_api: code for code, lg in LEAGUES.items()}
+    kalshi_series = {"KXEPLGAME": "EPL", "KXLALIGAGAME": "LALIGA", "KXBUNDESLIGAGAME": "BUN",
+                     "KXSERIEAGAME": "SERIEA", "KXLIGUE1GAME": "LIGUE1"}
+
+    def load(path):
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            return None
+
+    for path in sorted((api / "fdorg").glob("matches-*.json")):
+        for m in (load(path) or {}).get("matches", []):
+            lg = by_fdorg.get(m.get("competition", {}).get("code"))
+            if lg:
+                for side in ("homeTeam", "awayTeam"):
+                    resolver.resolve("fdorg", m[side].get("name") or "", lg)
+                seen.append("fdorg")
+    for path in sorted((api / "espn").glob("*_scoreboard-*.json")):
+        lg = by_espn.get(path.name.split("_scoreboard")[0])
+        for ev in (load(path) or {}).get("events", []) or []:
+            for c in ev.get("competitions", [{}])[0].get("competitors", []):
+                resolver.resolve("espn", c.get("team", {}).get("displayName", ""), lg)
+            seen.append("espn")
+    odds_files = [*(api / "odds_api").glob("sports_*_events-*.json"),
+                  *(api / "odds_api").glob("sports_*_odds-*.json")]
+    for path in sorted(odds_files):
+        data = load(path)
+        sport = path.name.removeprefix("sports_").rsplit("_", 1)[0]  # e.g. soccer_epl
+        lg = by_odds.get(sport)
+        if lg is None or not isinstance(data, list):
+            continue
+        for ev in data:
+            resolver.resolve("odds_api", ev.get("home_team", ""), lg)
+            resolver.resolve("odds_api", ev.get("away_team", ""), lg)
+            seen.append("odds_api")
+    for path in sorted((api / "kalshi").glob("events-*.json")):
+        for ev in (load(path) or {}).get("events", []) or []:
+            lg = kalshi_series.get(ev.get("series_ticker"))
+            if lg is None:
+                continue
+            for m in ev.get("markets", []) or []:
+                if m.get("yes_sub_title") and m["yes_sub_title"] != "Tie":
+                    resolver.resolve("kalshi", m["yes_sub_title"], lg)
+            seen.append("kalshi")
+    for path in sorted((api / "fpl").glob("bootstrap-static*.json")):
+        for t in (load(path) or {}).get("teams", []):
+            resolver.resolve("fpl", t.get("name", ""), "EPL")
+        seen.append("fpl")
+    return seen
+
+
 def check_team_names(engine: Engine) -> Check:
     """Every name in cached source files maps to a canonical team (exact alias match)."""
     import pandas as pd
@@ -127,6 +185,7 @@ def check_team_names(engine: Engine) -> Check:
         for team in (data.get("teams") or {}).values():
             resolver.resolve("understat", team.get("title", ""))
         sources_seen.append("understat")
+    sources_seen += _check_live_names(resolver)
     rows = [(src, lg, ", ".join(sorted(n))) for (src, lg), n in sorted(resolver.unmapped.items())]
     srcs = sorted(set(sources_seen))
     missing = [s for s in ("fdcouk", "understat") if s not in srcs]
@@ -281,14 +340,60 @@ def check_freshness(engine: Engine) -> Check:
 
 
 def check_live_freshness(engine: Engine) -> Check:
+    """Live pulls are inside their schedule windows (Phase 4 jobs).
+
+    - odds_api: every scheduled match kicking off in the next 72 h has an Odds API snapshot
+      (the opening pull happens once a league has a kickoff within 72 h).
+    - kalshi: the latest Kalshi snapshot is under 24 h old when there are upcoming matches
+      (change-only storage, so a quiet market can legitimately be older; WARN, not FAIL).
+    - fixtures: no match still 'scheduled' more than 3 h after its kickoff (results/postponements
+      not picked up).
+    - injuries: the latest FPL record is under 7 days old (change log, so quiet weeks are normal).
+    """
+    now = datetime.now(UTC)
     live = _q(engine, "SELECT COUNT(*) FROM odds_snapshots WHERE source != 'fdcouk'")[0][0]
     inj = _q(engine, "SELECT COUNT(*) FROM injuries")[0][0]
     if not live and not inj:
-        return Check("8b. live tables freshness", "SKIP", 0,
-                     "no live odds / fixtures / injuries pulls yet (later phase)")
-    return Check("8b. live tables freshness", "WARN", 0,
-                 f"live odds rows={live}, injuries rows={inj}; schedule-window check not "
-                 "implemented yet")
+        return Check("8b. live tables freshness", "SKIP", 0, "no live pulls yet")
+
+    def ts(v):
+        return None if v is None else datetime.fromisoformat(str(v)).replace(tzinfo=UTC)
+
+    fmt = "%Y-%m-%d %H:%M:%S"
+    soon = _q(engine, """
+        SELECT m.id, m.league, m.kickoff_utc,
+               (SELECT COUNT(*) FROM odds_snapshots o
+                WHERE o.match_id = m.id AND o.source = 'odds_api') AS n
+        FROM matches m WHERE m.status = 'scheduled' AND m.kickoff_utc > :now
+          AND m.kickoff_utc <= :end""", now=now.strftime(fmt),
+              end=(now + timedelta(hours=72)).strftime(fmt))
+    missing_odds = [("no odds_api snapshot", r[0], r[1], str(r[2])) for r in soon if not r[3]]
+    stale_fixtures = [("still scheduled after kickoff", r[0], r[1], str(r[2])) for r in _q(
+        engine, "SELECT id, league, kickoff_utc FROM matches WHERE status = 'scheduled' "
+                "AND kickoff_utc < :t", t=(now - timedelta(hours=3)).strftime(fmt))]
+    last_kalshi = ts(_q(engine, "SELECT MAX(taken_at) FROM odds_snapshots "
+                                "WHERE source = 'kalshi'")[0][0])
+    last_inj = ts(_q(engine, "SELECT MAX(taken_at) FROM injuries")[0][0])
+    problems = missing_odds + stale_fixtures
+    notes = []
+    if soon and (last_kalshi is None or now - last_kalshi > timedelta(hours=24)):
+        problems.append(("kalshi older than 24 h", str(last_kalshi)))
+    if last_inj is None or now - last_inj > timedelta(days=7):
+        problems.append(("FPL injuries older than 7 days", str(last_inj)))
+    n_lineups = _q(engine, "SELECT COUNT(*) FROM lineups")[0][0] if _has_table(
+        engine, "lineups") else 0
+    notes.append(f"{len(soon)} matches in next 72 h, {len(soon) - len(missing_odds)} with "
+                 f"odds_api; last kalshi {last_kalshi:%Y-%m-%d %H:%M}" if last_kalshi else
+                 f"{len(soon)} matches in next 72 h")
+    notes.append(f"last injuries {last_inj:%Y-%m-%d %H:%M}" if last_inj else "no injuries")
+    notes.append(f"lineup rows={n_lineups}")
+    return Check("8b. live tables freshness", "WARN" if problems else "PASS", len(problems),
+                 "; ".join(notes), problems)
+
+
+def _has_table(engine: Engine, name: str) -> bool:
+    from sqlalchemy import inspect
+    return name in inspect(engine).get_table_names()
 
 
 CHECKS = (check_match_counts, check_teams_current, check_team_names, check_odds_range,

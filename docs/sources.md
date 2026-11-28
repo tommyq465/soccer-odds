@@ -35,6 +35,8 @@ Omgilibot. Our client identifies as `oddsmaker/0.1 (...)` and checks robots.txt 
   public website showing derived numbers (fair odds, not the raw CSVs). The phrase "automated bots/scrapers"
   could be read to cover a scheduled job. Consider emailing the site owner via `contact.php` to confirm a
   once-a-day automated fetch for a non-commercial student project is fine, before enabling the cron job.
+  **Resolved (owner decision 2026-11-27):** football-data.co.uk is in no scheduled job; history refreshes
+  stay manual, so no email was needed. The website is private (see "Website display").
 
 ## Understat (checked 2026-11-13; terms unverified)
 
@@ -63,7 +65,7 @@ appear in logs, exception messages or cache file names.
 
 | Source | robots.txt (2026-11-19) | Calls per run | Cache |
 |---|---|---|---|
-| football-data.org v4 | 404 (none) | 2 (`/v4/matches`, 5 competitions, window split in ≤10-day chunks) | 30 min |
+| football-data.org v4 | 404 (none) | 2-3 (`/v4/matches`, 5 competitions, window split in ≤10-day chunks; a 3rd when the window reaches back for unfinished matches, max 14 days) | 30 min |
 | ESPN site API | 403 Access Denied (the API host serves no robots file) | 1 per league per US-Eastern match date (~31 for the 12-day window) + 1 summary per match about to kick off | 6 h scoreboard, 10 min summary |
 | FPL API | returns the site's HTML page (no robots rules for the API) | 1 | 1 h |
 | Kalshi trade API | 404 (none) | 1 series discovery a day + 1 per league | 1 day / 5 min |

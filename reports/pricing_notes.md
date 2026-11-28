@@ -10,7 +10,7 @@
 - **The positive best-price CLV should not be read as an edge.**
   - The rule picks the most out-of-line price on the board. Some of those are stale or mistaken prices
     that could not have been bet for real money.
-  - The best price is taken over far more books than our nine.
+  - The best price is taken over far more books than our seven.
   - Longshots still lost badly: above a price of 5.00 the best-price bets were expected to win about 17
     times and won 8. Bets priced 3.00–5.00 did slightly better than expected. With 386 bets this could
     be bad luck, but it argues against trusting longshot "value" from this rule.
@@ -94,12 +94,20 @@ may be changed because of how it performed on 2024/25 or later matches.
   price taken after the news judges the book price (the usual 2-hour decision rule).
 - **Holds only remove bets.** They never create a pick, never change a probability, fair price, EV or stake, and
   the model (w = 0) is untouched. Low-confidence records may trigger a hold but are never shown as fact
-  (`injuries.applied` = confidence >= 0.7).
+  (`injuries.applied`; originally confidence >= 0.7, replaced on 2026-11-28 by the evidence check: a
+  team-news record is applied only if its quote is found in the source and names the player).
 - **Unchanged:** everything listed under exception 1. The backtest is unaffected (no news data, no LLM output
   for past matches).
 - **Effect on live results:** from the first `price_upcoming` run after the Phase 5 commit. Holds are stored in
   `news_holds` (with the injury or lineup behind each), so live ROI/CLV with and without holds can be told apart.
 - Code: `pricing/news_hold.py`, `jobs/price_upcoming.price_matches(events=...)`; tests in `tests/test_agents.py`.
+
+### Live CLV definition (Phase 6 settle job; recorded 2026-11-28)
+
+Not a rule change, but live CLV differs from the backtest's: `jobs/settle.py` measures it against the last
+sharp snapshot (Pinnacle, then Kalshi; Shin devig) taken after the pick's prediction and within 3 h before
+kickoff, not against football-data.co.uk's closing columns. A pick made at the final pre-kickoff pull has no
+later snapshot, so its CLV stays empty. Report live CLV with its coverage, separately from the backtest.
 
 ## Leakage audit
 

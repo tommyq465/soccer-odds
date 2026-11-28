@@ -23,7 +23,8 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
 
 from oddsmaker.config import LEAGUES, get_settings, season_code
 from oddsmaker.db.models import Match
@@ -38,6 +39,9 @@ FDORG_BASE = "https://api.football-data.org/v4"
 ESPN_BASE = "https://site.api.espn.com/apis/site/v2/sports/soccer"
 FDORG_INTERVAL_S = 6.5  # 10 calls/min on the free tier, plus the header-driven throttle
 KICKOFF_TOLERANCE = timedelta(minutes=10)
+# How far back the window reaches for matches that kicked off but still have no result (Phase 8:
+# matches outside yesterday..+days were never refreshed, e.g. after missed daily runs).
+RESULTS_LOOKBACK_DAYS = 14
 # ~30 scoreboard calls per full run (one per league and date); cache them 6 h so an hourly
 # fixtures job refreshes ESPN about 4 times a day, not 24.
 ESPN_MAX_AGE = timedelta(hours=6)
@@ -247,6 +251,19 @@ def stale_scheduled(session, fixtures: list[Fixture], start: datetime, end: date
             if (m.league, m.season, m.home_id, m.away_id) not in keys]
 
 
+def oldest_unfinished(session, leagues: list[str], before: datetime,
+                      lookback_days: int = RESULTS_LOOKBACK_DAYS) -> date | None:
+    """Kickoff date of the oldest match still scheduled or live that kicked off before `before`
+    (and within the lookback), so its result is fetched even if a daily run was missed."""
+    q = select(func.min(Match.kickoff_utc)).where(
+        Match.status.in_(("scheduled", "live")), Match.league.in_(leagues),
+        Match.kickoff_utc < before, Match.kickoff_utc >= before - timedelta(days=lookback_days))
+    oldest = session.scalar(q)
+    if oldest is None:
+        return None
+    return (oldest if oldest.tzinfo else oldest.replace(tzinfo=UTC)).date()
+
+
 def ingest(days: int = 10, leagues: list[str] | None = None, use_espn: bool = True,
            dry_run: bool = False, engine=None, now: datetime | None = None) -> dict:
     from oddsmaker.db.schema import create_all
@@ -255,6 +272,21 @@ def ingest(days: int = 10, leagues: list[str] | None = None, use_espn: bool = Tr
     leagues = leagues or list(LEAGUES)
     now = now or datetime.now(UTC)
     date_from, date_to = (now - timedelta(days=1)).date(), (now + timedelta(days=days)).date()
+    espn_from = date_from
+    oldest = None
+    if dry_run and engine is None:
+        log.info("dry run: results catch-up skipped (no database opened)")
+    else:
+        engine = engine or get_engine()
+        try:
+            with session_scope(engine) as s:
+                oldest = oldest_unfinished(s, leagues, datetime.combine(
+                    date_from, datetime.min.time(), UTC))
+        except SQLAlchemyError as exc:  # e.g. a fresh database without tables
+            log.warning("results catch-up skipped: %s", type(exc).__name__)
+    if oldest and oldest < date_from:
+        log.info("results catch-up: window starts %s (oldest unfinished match)", oldest)
+        date_from = oldest
     resolver = TeamResolver.from_config()
 
     fd = fdorg_client()
@@ -262,9 +294,12 @@ def ingest(days: int = 10, leagues: list[str] | None = None, use_espn: bool = Tr
     xcheck = {}
     if use_espn:
         es = espn_client()
+        # ESPN cross-checks the usual window only; catch-up matches (results) are not queried
+        recent = [f for f in fixtures
+                  if f.kickoff_utc >= datetime.combine(espn_from, datetime.min.time(), UTC)]
         for lg in leagues:
-            ev = parse_espn(fetch_espn(es, lg, espn_days(fixtures, lg)), lg, resolver)
-            xcheck[lg] = cross_check(fixtures, ev, lg)
+            ev = parse_espn(fetch_espn(es, lg, espn_days(recent, lg)), lg, resolver)
+            xcheck[lg] = cross_check(recent, ev, lg)
     print(resolver.report_unmapped())
     totals = {
         "fixtures": len(fixtures),

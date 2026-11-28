@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 name = "oddsmaker"
 version = "0.1.0"
 description = "Soccer fair-odds maker for 3-way moneylines in the top five European leagues."
-readme = "CLAUDE.md"
+readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "pandas",

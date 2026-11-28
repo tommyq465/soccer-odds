@@ -122,6 +122,10 @@ minutes, which adds ~630 minutes and goes over the private allowance (then use o
 | weekly | ~4 | ~3 | ~15 |
 | **Total** | | | **~1,500** |
 
+**Update 2026-11-28 (Phase 8):** the repository is now **public** (option 1 below), so standard
+GitHub-hosted runners bill 0 minutes. The first gate-only tick took 0.3 min (17:28 UTC). The budget
+below matters again only if the repository goes back to private.
+
 A **private** repository on GitHub Free includes $12 of Actions compute a month, about **2,000 Linux
 minutes**. The estimate is **~1,500**, so it fits, with ~25% headroom. Daily alone can't push it over;
 the biggest unknown is the ~630 gate-only ticks (1 vs 2 billed minutes each). Busy months (December,
@@ -150,7 +154,7 @@ first week.
 - **Supabase Free:** 500 MB database (the copied history is ~25 MB as SQLite), 5 GB egress a month
   (`validate` reads all odds rows daily, ~10 MB; pricing reads match history, ~2 MB per active tick: well
   under 1 GB/month). Free projects pause after a week of inactivity; the scheduled jobs keep it active.
-- **football-data.org:** 10 calls/min; we make ~2 per daily run and ~1 per settle run.
+- **football-data.org:** 10 calls/min; we make ~2 per daily run and ~1 per settle run, up to 3 while catching up on missing results (window reaches back up to 14 days).
 - **ESPN / FPL / Kalshi:** public JSON, 3 s between calls; see `docs/sources.md`. Their file caches only
   last within one run on GitHub (each runner starts with an empty disk), so call volume is set by the
   cron and the gates, not by the cache windows.

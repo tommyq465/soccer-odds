@@ -195,8 +195,11 @@ def gather(session: Session, now: datetime, days: int = 7) -> Figures:
                "edge": pct(pk.ev), "sharp_source": pk.sharp_source or pred.sharp_source or "",
                **line_movement(session, pk, m.id, now)}
         if b.held_by:
-            row["held_because"] = "; ".join(f"{e.player} ({e.trigger}: {e.detail})"
-                                            for e in b.held_by)
+            # No player names or details: this report is committed to the public repo, and
+            # team-news facts (Sports Mole) stay on the private site (docs/sources.md,
+            # "Website display"; free-tier-guard, Phase 8). The site shows the player, credited.
+            row["held_because"] = "; ".join(sorted({f"key-player news ({e.trigger})"
+                                                    for e in b.held_by}))
             held.append(row)
         else:
             bets.append(row)
@@ -208,7 +211,7 @@ def gather(session: Session, now: datetime, days: int = 7) -> Figures:
         "value_bets_made_this_week": str(len(picks)),
         "results": settled_summary(picks),
         "news_holds_this_week": str(len(holds)),
-        "news_holds": [{"match_id": str(h.match_id), "player": h.player, "trigger": h.trigger,
+        "news_holds": [{"match_id": str(h.match_id), "trigger": h.trigger,
                         "outcomes": h.held_outcomes,
                         "released": "yes" if h.released_at else "no"} for h in holds[:10]],
         "biggest_misses": biggest_misses(session, start, now, names),

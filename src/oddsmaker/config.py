@@ -75,8 +75,10 @@ class Settings(BaseModel):
     football_data_org_key: SecretStr | None = None
     odds_api_key: SecretStr | None = None
     database_url: str = DEFAULT_DATABASE_URL
-    llm_provider: str = "anthropic"
-    llm_model: str = "claude-haiku-5-5"
+    # Free by default (Groq free plan, as in production); anthropic is paid and must be set
+    # explicitly in .env (free-tier-guard, Phase 8).
+    llm_provider: str = "groq"
+    llm_model: str = "openai/gpt-oss-120b"
     # SecretStr: repr()/str() print '**********', so the key never lands in logs or tracebacks.
     anthropic_api_key: SecretStr | None = None
     ollama_host: str = "http://localhost:11434"

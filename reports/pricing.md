@@ -35,7 +35,7 @@ RPS, lower is better. The sharp price here is the pre-close one the blend uses, 
 
 ## Flagged bets, 2024/25 onward
 
-The same rule with two ways of placing the bets. **Best price across books** takes football-data.co.uk's highest pre-close price over all the bookmakers it tracks. That is what line shopping aims for, but it covers far more books than anyone can use, so treat it as an upper bound. **Bet365 only** is one real book. Our tool (up to nine US books) should land in between.
+The same rule with two ways of placing the bets. **Best price across books** takes football-data.co.uk's highest pre-close price over all the bookmakers it tracks. That is what line shopping aims for, but it covers far more books than anyone can use, so treat it as an upper bound. **Bet365 only** is one real book. Our tool (seven US books, config/bookmakers.yaml) should land in between.
 
 | Where the bet is placed | Bets | Hit rate | Avg price | Flat-stake ROI (95% CI) | Quarter-Kelly ROI (95% CI) | CLV vs fair close (95% CI) | CLV vs same book's close (95% CI) |
 |---|---|---|---|---|---|---|---|
@@ -277,7 +277,7 @@ Home is the only side with a positive EV. Full Kelly on it is 2.8% of bankroll, 
 - **The positive best-price CLV should not be read as an edge.**
   - The rule picks the most out-of-line price on the board. Some of those are stale or mistaken prices
     that could not have been bet for real money.
-  - The best price is taken over far more books than our nine.
+  - The best price is taken over far more books than our seven.
   - Longshots still lost badly: above a price of 5.00 the best-price bets were expected to win about 17
     times and won 8. Bets priced 3.00–5.00 did slightly better than expected. With 386 bets this could
     be bad luck, but it argues against trusting longshot "value" from this rule.

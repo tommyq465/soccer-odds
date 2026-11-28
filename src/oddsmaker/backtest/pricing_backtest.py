@@ -631,8 +631,8 @@ def render_report(main: dict, alt: dict, devig_cmp: pd.DataFrame, notes: str = "
     add("The same rule with two ways of placing the bets. **Best price across books** takes "
         "football-data.co.uk's highest pre-close price over all the bookmakers it tracks. That "
         "is what line shopping aims for, but it covers far more books than anyone can use, so "
-        "treat it as an upper bound. **Bet365 only** is one real book. Our tool (up to nine US "
-        "books) should land in between.")
+        "treat it as an upper bound. **Bet365 only** is one real book. Our tool (seven US books, "
+        "config/bookmakers.yaml) should land in between.")
     add("")
     add(RESULT_HEADER.format(first="Where the bet is placed"))
     for book in PRICE_BOOKS:

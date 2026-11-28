@@ -595,7 +595,9 @@ def test_held_bets_are_listed_separately_in_the_review(priced):
     with session_scope(priced) as s:
         fig = review.gather(s, NOW + timedelta(minutes=20))
     assert fig.bets == [] and len(fig.held) == 1
-    assert "Bukayo Saka (status_change" in fig.held[0]["held_because"]
+    assert "key-player news (status_change)" in fig.held[0]["held_because"]
+    # the weekly report is committed to the public repo: no player names from team news
+    assert "Saka" not in str(fig.payload)
 
 
 def test_pick_rows_are_not_mutated_by_agents(priced, tmp_path):

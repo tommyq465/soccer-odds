@@ -220,9 +220,8 @@ Deferred items. Check this file at the start of every phase.
 - [x] **Groq low effort** measured 2026-11-28 on the same 9 EPL previews: low 2,624 tokens/match, 53/83 quotes
   verified; medium 4,311 tokens/match, 53/86. Production uses low (`docs/schedule.md`).
 - [ ] Re-check quote verification rates after the first few weeks of production runs.
-- [ ] **Actions minutes, first week:** daily (21 min for 29 matches, Groq-bound) and active early-odds (2 min)
-  are measured in `docs/schedule.md`; gate-only tick, active tick and settle are not. If gate-only ticks
-  bill 2 minutes, the total goes over 2,000 (options there).
+- [x] **Actions minutes, first week:** moot since the repository went public (0 billed minutes on standard
+  runners; checked 2026-11-28). Measured: daily 21.2 min (29 matches), early-odds 2.2, gate-only tick 0.3.
 - [ ] **Scheduled runs can be late or dropped** under GitHub load. The tick decides on its scheduled slot and
   catches up a dropped window 20-45 min before kickoff; a window missed entirely has no closing line.
 - [x] **Phase 7 site: read injuries by team, as of kickoff, not by `match_id`** (done, `webdata.injuries_as_of`). Team-news / ESPN rows are a
@@ -256,3 +255,27 @@ Deferred items. Check this file at the start of every phase.
   sources), so a long absence listed unchanged in Sports Mole can disappear from the site. FPL covers the EPL.
 - [ ] Matches page renders every card (83 matches: about 2.5 s server time locally). If it feels slow on
   Streamlit Cloud, render details only for an opened match.
+
+## Phase 8 (submission, 2026-11-28)
+- [x] `README.md`: overview, architecture diagram, setup, data sources and terms, AI section, evaluation,
+  limitations. Live numbers from `reports/live_2026-11-28.md` (read-only queries on Supabase that day).
+- [x] Clean-up: `ruff check` and `pytest` pass (209 tests); the empty-folder `.gitkeep` files removed;
+  `pyproject.toml` readme points to `README.md`; `.env.example` defaults to Groq (production) instead of
+  the paid Anthropic API. Secret scan of the working tree and all git history: nothing found.
+- [ ] **Only 1 of ~10 scheduled ticks ran on 2026-11-28** (17:28 UTC; due every 30 min from 15:30). Watch the
+  Actions tab over the next round; if ticks keep dropping, kickoff windows will lose their closing line
+  (see "Scheduled runs can be late or dropped" above).
+- [ ] **No live pick, hold or lineup yet** (2026-11-28). Re-run the live snapshot queries and add a dated
+  `reports/live_<date>.md` once picks have settled; update the README's live section from it.
+- [x] Weekly review no longer puts player names or hold details in `reports/weekly/` (committed to the public
+  repo; Sports Mole facts stay on the private site). Code default `LLM_PROVIDER` is now groq, not the paid
+  Anthropic API (free-tier-guard, Phase 8).
+- [x] **Results catch-up** (data-validator, Phase 8): 48 matches of 2026-11-20 to 22 stayed `scheduled` because
+  fixtures refreshed only yesterday..+10 days. `ingest/fixtures.oldest_unfinished` now widens the window back to
+  the oldest unfinished match (max 14 days; ESPN cross-check stays on the usual window). Check after the next
+  daily run that check 8b is clean and the Track record page counts those matches.
+- [ ] **Groq data terms not recorded:** Sports Mole team-news text is sent to Groq. Read Groq's free-plan
+  terms (data use and retention) and record them in `docs/sources.md`.
+- [ ] FPL and Kalshi terms were never read (only robots/rate limits). Read them before any public display.
+- [ ] Not done in Phase 8 (still open above): Understat/xG model, ESPN injuries schema, quote-verification
+  re-check, dependency pinning, 404 caching, optional CI workflow.

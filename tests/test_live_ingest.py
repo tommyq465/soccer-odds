@@ -224,6 +224,22 @@ def test_upsert_fixtures_moves_kickoff_and_status(engine):
         assert find_match(s, "EPL", "ars", "che", new_ko + timedelta(days=5)) is None
 
 
+def test_oldest_unfinished_widens_the_results_window(engine):
+    """A match still 'scheduled' days after kickoff (missed daily runs) is pulled back into the
+    fixtures window so its result arrives; finished or very old matches are not (Phase 8)."""
+    with session_scope(engine) as s:
+        assert fixtures.oldest_unfinished(s, ["EPL"], KO - timedelta(days=1)) is None
+        m = s.get(Match, 1)
+        m.kickoff_utc = NOW - timedelta(days=8)  # still status 'scheduled'
+    with session_scope(engine) as s:
+        assert fixtures.oldest_unfinished(s, ["EPL"], NOW) == (NOW - timedelta(days=8)).date()
+        assert fixtures.oldest_unfinished(s, ["LALIGA"], NOW) is None
+        assert fixtures.oldest_unfinished(s, ["EPL"], NOW, lookback_days=7) is None
+        s.get(Match, 1).status = "finished"
+    with session_scope(engine) as s:
+        assert fixtures.oldest_unfinished(s, ["EPL"], NOW) is None
+
+
 # --- The Odds API --------------------------------------------------------------------------------
 
 def test_bookmakers_config_keeps_calls_at_one_credit():

@@ -1,0 +1,8 @@
+{"aliases": [
+ {"source": "espn", "league": "EPL", "alias": "Nottm Forest", "team_id": "nottingham-forest", "confidence": 0.97, "reasoning": "Common short form of Nottingham Forest; no other candidate is close."},
+ {"source": "espn", "league": "EPL", "alias": "Man Utd FC", "team_id": "manchester-united", "confidence": 0.9, "reasoning": "Likely Manchester United, but 'Man' could also be City."},
+ {"source": "espn", "league": "EPL", "alias": "Wrexham", "team_id": null, "confidence": 0.0, "reasoning": "No candidate matches; possibly a newly promoted team."}
+],
+ "explanations": [
+ {"check": "4a. odds within [1.01, 100], no NULLs", "summary": "One Kalshi snapshot has a NULL draw price.", "likely_causes": ["The draw market had no bid or ask when the snapshot was taken."], "suggested_actions": ["Re-run python -m oddsmaker.ingest.kalshi --dry-run and check the market's order book."]}
+]}

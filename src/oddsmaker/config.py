@@ -9,7 +9,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from dotenv import load_dotenv
-from pydantic import BaseModel
+from pydantic import BaseModel, SecretStr
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = REPO_ROOT / "data"
@@ -48,7 +48,12 @@ class Settings(BaseModel):
     database_url: str = DEFAULT_DATABASE_URL
     llm_provider: str = "anthropic"
     llm_model: str = "claude-haiku-5-5"
-    anthropic_api_key: str | None = None
+    # SecretStr: repr()/str() print '**********', so the key never lands in logs or tracebacks.
+    anthropic_api_key: SecretStr | None = None
+    ollama_host: str = "http://localhost:11434"
+    ollama_num_ctx: int = 16384  # context window requested from Ollama (tokens)
+    # Not used for pricing: config/pricing.yaml's fitted min_ev is authoritative (pricing rules
+    # frozen 2026-11-16; user decision 2026-11-19). price_upcoming warns when this differs.
     min_ev: float = 0.03
 
 

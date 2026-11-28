@@ -446,5 +446,5 @@ def test_fpl_ingest_is_a_change_log(engine, monkeypatch):
     assert fpl_injuries.ingest(engine=engine, now=NOW + timedelta(hours=1))["new_records"] == 1
     with session_scope(engine) as s:
         rows = s.scalars(select(Injury).order_by(Injury.id)).all()
-        assert [(r.status, r.match_id, r.applied) for r in rows] == [
-            ("out", 1, False), ("available", 1, False)]
+        assert [(r.status, r.match_id, r.applied, r.source) for r in rows] == [
+            ("out", 1, True, "fpl"), ("available", 1, True, "fpl")]

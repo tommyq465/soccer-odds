@@ -1,0 +1,693 @@
+"""Phase 5 agents on saved sample data with a mocked LLM (no network, no API key).
+
+tests/data/agents/ holds a synthetic team-news page, an index page and the scripted LLM replies.
+"""
+
+import json
+import shutil
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pandas as pd
+import pytest
+from sqlalchemy import select
+
+from oddsmaker.agents import data_qa, review, team_news
+from oddsmaker.agents.llm import LLM, LLMError, RawReply, output_schema, ungrounded_numbers
+from oddsmaker.db.append_only import insert_lineups, insert_odds_snapshots
+from oddsmaker.db.models import Injury, Match, NewsHold, Pick, Prediction, Team
+from oddsmaker.db.schema import create_all
+from oddsmaker.db.session import get_engine, session_scope
+from oddsmaker.features import live
+from oddsmaker.ingest.fpl_injuries import SOURCE_URL as FPL_URL
+from oddsmaker.ingest.pages import PageText
+from oddsmaker.jobs import price_upcoming as pu
+from oddsmaker.jobs.validate import Check
+from oddsmaker.pricing import news_hold
+from oddsmaker.pricing.params import PricingParams
+from oddsmaker.teams import load_team_config
+
+DATA = Path(__file__).parent / "data" / "agents"
+NOW = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
+KO = NOW + timedelta(hours=27)
+PAGE_URL = "https://news.example.org/football/arsenal-vs-chelsea-team-news"
+INDEX_URL = "https://news.example.org/premier-league/previews/"
+
+
+# --- fakes -----------------------------------------------------------------------------------
+
+class FakeProvider:
+    """Replays scripted replies (strings, or callables of the request) and records requests."""
+
+    name = "anthropic"
+
+    def __init__(self, *replies):
+        self.replies = list(replies)
+        self.requests = []
+
+    def complete(self, model, system, messages, schema, max_tokens):
+        self.requests.append({"system": system, "messages": [dict(m) for m in messages],
+                              "schema": schema})
+        r = self.replies.pop(0)
+        text = r(messages) if callable(r) else r
+        return RawReply(text, input_tokens=1000, output_tokens=200, stop_reason="end_turn")
+
+
+def fake_llm(*replies, tmp_path=None):
+    return LLM(FakeProvider(*replies), "claude-haiku-5-5",
+               usage_log=(tmp_path / "usage.jsonl") if tmp_path else None)
+
+
+class FakeFetcher:
+    def __init__(self):
+        self.urls = []
+
+    def fetch(self, url):
+        self.urls.append(url)
+        if url == INDEX_URL:
+            d = json.loads((DATA / "news_index.json").read_text(encoding="utf-8"))
+            return PageText(d["url"], d["text"], d["links"], NOW)
+        if url == PAGE_URL:
+            return PageText(url, (DATA / "news_page.txt").read_text(encoding="utf-8"), [], NOW)
+        return None
+
+
+SOURCES = [team_news.NewsSource(name="sample previews", leagues=["EPL"], url=INDEX_URL,
+                                kind="index", max_links=2, approved_on="2026-11-20")]
+
+
+def test_index_links_stay_on_the_approved_host_and_sportsbooks_are_refused(tmp_path):
+    from oddsmaker.ingest.pages import PlaywrightFetcher, is_sportsbook
+
+    class Index(FakeFetcher):
+        def fetch(self, url):
+            self.urls.append(url)
+            if url == INDEX_URL:
+                return PageText(url, "", [
+                    {"text": "Arsenal vs Chelsea odds", "href": "https://sportsbook.fanduel.com/"
+                     "arsenal-vs-chelsea"},
+                    {"text": "Arsenal vs Chelsea", "href": "https://other.example.com/a-v-c"}],
+                    NOW)
+            return None
+
+    f = Index()
+    m = Match(id=1, league="EPL", season="2627", kickoff_utc=KO, home_id="arsenal",
+              away_id="chelsea")
+    assert team_news.page_evidence(SOURCES, m, ["Arsenal"], ["Chelsea"], f) == []
+    assert f.urls == [INDEX_URL]
+    assert is_sportsbook("https://sportsbook.fanduel.com/x") and not is_sportsbook(PAGE_URL)
+    assert PlaywrightFetcher(cache_dir=tmp_path).fetch("https://www.bet365.com/") is None
+
+
+def test_failed_page_is_not_retried_for_a_day(tmp_path):
+    from oddsmaker.ingest.pages import PlaywrightFetcher
+
+    class Robots:
+        throttle = None
+        calls = 0
+
+        def check_robots(self, url):
+            Robots.calls += 1
+            raise RuntimeError("robots.txt returned 500")
+
+    f = PlaywrightFetcher(cache_dir=tmp_path, robots=Robots())
+    assert f.fetch(PAGE_URL) is None and f.fetch(PAGE_URL) is None
+    assert Robots.calls == 1 and f.network_calls == 0
+
+
+def params(**kw):
+    base = dict(model_version="blend-v1", p_model="elo_dc_avg", w=0.0, min_ev=0.03,
+                max_gap=0.08, devig="shin", train_seasons=["2021"], price_book="market_max")
+    return PricingParams(**{**base, **kw})
+
+
+def snap(mid, source, book, taken, h, d, a, kind="pre_close"):
+    return dict(match_id=mid, source=source, bookmaker=book, kind=kind, taken_at=taken,
+                home=h, draw=d, away=a)
+
+
+@pytest.fixture
+def engine(tmp_path):
+    eng = get_engine(f"sqlite:///{(tmp_path / 't.db').as_posix()}")
+    create_all(eng)
+    with session_scope(eng) as s:
+        s.add_all([Team(id="arsenal", name="Arsenal", league="EPL"),
+                   Team(id="chelsea", name="Chelsea", league="EPL")])
+        s.flush()
+        s.add(Match(id=1, league="EPL", season="2627", kickoff_utc=KO, home_id="arsenal",
+                    away_id="chelsea", status="scheduled"))
+    return eng
+
+
+@pytest.fixture
+def priced(engine, monkeypatch):
+    """A live value bet on Arsenal at fanduel 2.20, judged by Pinnacle taken at NOW - 1 h."""
+    with session_scope(engine) as s:
+        insert_odds_snapshots(s, [
+            snap(1, "odds_api", "pinnacle", NOW - timedelta(hours=1), 2.02, 3.62, 3.92, "opening"),
+            snap(1, "odds_api", "fanduel", NOW - timedelta(hours=1), 2.20, 3.30, 3.50, "opening"),
+        ])
+    monkeypatch.setattr(pu, "load_pricing_params", lambda: params())
+    monkeypatch.setattr(pu, "league_model_probabilities", lambda e, lg, c, h, pm: live.ModelOutput(
+        {1: (0.5, 0.25, 0.25)} if lg == "EPL" else {}, {"elo": "elo-v1"}, 1000))
+    out = pu.run(leagues=["EPL"], engine=engine, now=NOW)
+    assert out["new_picks"] == 1
+    return engine
+
+
+# --- llm.py ----------------------------------------------------------------------------------
+
+def test_llm_retries_with_feedback_and_logs_cost(tmp_path):
+    from pydantic import BaseModel
+
+    class Out(BaseModel):
+        n: int
+
+    llm = fake_llm("not json", '{"n": "x"}', '{"n": 3}', '{"n": 4}', tmp_path=tmp_path)
+    res = llm.ask("t", "sys", "q", Out, check=lambda o: [] if o.n == 4 else ["n must be 4"],
+                  max_attempts=4)
+    assert res.value.n == 4 and res.attempts == 4
+    reqs = llm.provider.requests
+    assert "Your reply was rejected" in reqs[1]["messages"][-1]["content"]
+    assert "n must be 4" in reqs[3]["messages"][-1]["content"]
+    log = [json.loads(x) for x in (tmp_path / "usage.jsonl").read_text().splitlines()]
+    assert [e["ok"] for e in log] == [False, False, False, True]
+    # Haiku 5.5: $0.10 / $0.50 per MTok -> 1000 in + 200 out = $0.0002 per attempt
+    assert log[0]["cost_usd"] == pytest.approx(0.0002)
+    assert res.cost_usd == pytest.approx(0.0008)
+
+
+def test_llm_gives_up_and_returns_last_parsed_value():
+    from pydantic import BaseModel
+
+    class Out(BaseModel):
+        n: int
+
+    llm = fake_llm('{"n": 1}', '{"n": 2}')
+    with pytest.raises(LLMError) as exc:
+        llm.ask("t", "s", "q", Out, check=lambda o: ["never ok"], max_attempts=2)
+    assert exc.value.last_value.n == 2
+
+
+def test_output_schema_is_closed_and_unconstrained():
+    s = output_schema(team_news.TeamNewsOutput)
+    rec = s["$defs"]["PlayerRecord"]
+    assert rec["additionalProperties"] is False
+    assert set(rec["required"]) == set(rec["properties"])
+    assert "minimum" not in json.dumps(s) and "title" not in json.dumps(s)
+
+
+def test_api_key_is_never_printed(monkeypatch):
+    from oddsmaker.config import Settings
+
+    s = Settings(anthropic_api_key="sk-ant-secret-123")
+    assert "sk-ant-secret-123" not in repr(s) and "sk-ant-secret-123" not in str(s)
+    assert s.anthropic_api_key.get_secret_value() == "sk-ant-secret-123"
+
+
+def test_number_grounding():
+    src = '{"book_price": "+120", "edge": "+4.0%", "kickoff": "Sat 22 Nov 15:00 UTC"}'
+    assert ungrounded_numbers("Book +120, edge +4.0% on the 22nd", src) == []
+    assert ungrounded_numbers("edge 4%, fair +115", src) == ["115"]  # 4 == 4.0, 115 is new
+    assert ungrounded_numbers("1,250 fans", "1250") == []
+
+
+# --- news holds (deterministic) --------------------------------------------------------------
+
+def _inj(team, player, status, at, importance=None, source="team_news", conf=0.9):
+    return Injury(match_id=1, team_id=team, player=player, status=status, importance=importance,
+                  source_url=FPL_URL if source == "fpl" else PAGE_URL, confidence=conf,
+                  applied=conf >= 0.7, taken_at=at, source=source)
+
+
+def test_status_change_after_the_sharp_price_holds_the_bet(priced):
+    with session_scope(priced) as s:
+        # Known out before the sharp price: not news. Then a key player turns doubtful.
+        s.add_all([_inj("arsenal", "Ben White", "out", NOW - timedelta(days=2), "key"),
+                   _inj("arsenal", "Bukayo Saka", "doubtful", NOW + timedelta(minutes=20),
+                        "key", conf=0.5)])  # low confidence still holds
+    with session_scope(priced) as s:
+        bets = news_hold.current_bets(s, NOW + timedelta(minutes=30))
+        assert len(bets) == 1 and [e.player for e in bets[0].held_by] == ["Bukayo Saka"]
+        out = news_hold.refresh_holds(s, NOW + timedelta(minutes=30))
+        assert out == {"holds_stored": 1, "holds_released": 0, "held_bets": 1}
+        assert news_hold.refresh_holds(s, NOW + timedelta(minutes=31))["holds_stored"] == 0
+    # A newer Pinnacle price releases it.
+    with session_scope(priced) as s:
+        insert_odds_snapshots(s, [snap(1, "odds_api", "pinnacle", NOW + timedelta(minutes=50),
+                                       2.10, 3.50, 3.70)])
+    with session_scope(priced) as s:
+        assert news_hold.release_holds(s, NOW + timedelta(hours=1)) == 1
+        h = s.scalars(select(NewsHold)).one()
+        assert (h.trigger, h.player, h.held_outcomes) == ("status_change", "Bukayo Saka", "H")
+        assert h.sharp_taken_at == NOW - timedelta(hours=1)
+        assert h.release_sharp_taken_at == NOW + timedelta(minutes=50)
+
+
+def test_non_key_and_rotation_players_never_hold(priced):
+    with session_scope(priced) as s:
+        s.add_all([_inj("arsenal", "Ben White", "out", NOW + timedelta(minutes=5), "rotation"),
+                   _inj("chelsea", "Some Fringe", "out", NOW + timedelta(minutes=5), "fringe")])
+    with session_scope(priced) as s:
+        assert news_hold.current_bets(s, NOW + timedelta(minutes=30))[0].held_by == ()
+
+
+def test_fpl_status_change_of_a_key_player_counts(priced):
+    with session_scope(priced) as s:
+        s.add_all([_inj("arsenal", "Martin Ødegaard", "available", NOW - timedelta(days=3),
+                        "key"),
+                   _inj("arsenal", "Martin Odegaard", "doubtful", NOW + timedelta(minutes=10),
+                        source="fpl", conf=1.0)])
+    with session_scope(priced) as s:
+        held = news_hold.current_bets(s, NOW + timedelta(minutes=30))[0].held_by
+        assert [(e.trigger, e.player) for e in held] == [("status_change", "Martin Ødegaard")]
+
+
+def test_lineup_omission_of_a_key_player(priced):
+    xi = ["David Raya", "Ben White", "William Saliba", "Gabriel", "Riccardo Calafiori",
+          "Declan Rice", "Mikel Merino", "Ethan Nwaneri", "Leandro Trossard", "Kai Havertz",
+          "Gabriel Martinelli"]
+    t_lineup = NOW + timedelta(minutes=15)
+    with session_scope(priced) as s:
+        s.add_all([_inj("arsenal", "Bukayo Saka", "available", NOW - timedelta(days=1), "key"),
+                   _inj("arsenal", "Jurrien Timber", "out", NOW - timedelta(days=1), "key")])
+        s.flush()
+        insert_lineups(s, [dict(match_id=1, team_id="arsenal", player=p, player_ref=str(i),
+                                position=None, starter=True, formation="4-3-3", source="espn",
+                                taken_at=t_lineup) for i, p in enumerate(xi)])
+    with session_scope(priced) as s:
+        ev = news_hold.news_events(s, [1], NOW + timedelta(minutes=30))[1]
+        # Saka is left out (news); Timber was already known out, so his omission is not news
+        # (his own status event is a day old, before the sharp price, so it holds nothing).
+        assert [(e.trigger, e.player, e.event_at) for e in ev] == [
+            ("status_change", "Jurrien Timber", NOW - timedelta(days=1)),
+            ("lineup_omission", "Bukayo Saka", t_lineup)]
+        bet = news_hold.current_bets(s, NOW + timedelta(minutes=30))[0]
+        assert [e.player for e in bet.held_by] == ["Bukayo Saka"]
+
+
+def test_same_player_matching():
+    assert news_hold.same_player("Bukayo Saka", "B. Saka")
+    assert news_hold.same_player("Saka", "Bukayo Saka")
+    assert news_hold.same_player("Martin Ødegaard", "Martin Odegaard")
+    assert not news_hold.same_player("Gabriel Jesus", "Gabriel Martinelli")
+    # FPL full names (seen in the first real run, 2026-11-28)
+    assert news_hold.same_player("David Raya", "David Raya Martín")
+    assert news_hold.same_player("Igor Thiago", "Igor Thiago Nascimento Rodrigues")
+    assert not news_hold.same_player("Gabriel", "Gabriel Magalhães")  # mononym stays strict
+    assert not news_hold.same_player("Gabriel Jesus", "Gabriel Martinelli Silva")
+
+
+def test_price_matches_flags_news_hold_only_for_bets():
+    t_book = pd.Timestamp(NOW - timedelta(minutes=30))
+    fair = (1 / 0.48, 1 / 0.27, 1 / 0.25)
+    snaps = pd.DataFrame([{"match_id": 1, "source": "odds_api", "bookmaker": "pinnacle",
+                           "taken_at": t_book, "home": fair[0], "draw": fair[1],
+                           "away": fair[2], "spread_home": None, "spread_draw": None,
+                           "spread_away": None}])
+    sharp = pd.DataFrame([{"match_id": 1, "sharp_source": "odds_api:pinnacle",
+                           "sharp_taken_at": t_book, "ps_h": .48, "ps_d": .27, "ps_a": .25}])
+    prices = pd.DataFrame([{"match_id": 1, "price_h": 2.15, "price_d": 3.30, "price_a": None,
+                            "book_h": "fanduel", "book_d": "betmgm", "book_a": None,
+                            "taken_h": t_book, "taken_d": t_book, "taken_a": t_book,
+                            "prices_taken_at": t_book}])
+    ev = news_hold.NewsEvent(1, "arsenal", "Bukayo Saka", "status_change", NOW)
+    r = pu.price_matches({1: (.3, .3, .4)}, sharp, prices, params(), snaps, events={1: [ev]})
+    assert r.iloc[0]["flag_h"] == news_hold.NEWS_HOLD and r.iloc[0]["held_h"] == [ev]
+    assert r.iloc[0]["flag_d"] == "no_bet" and r.iloc[0]["held_d"] == []
+    old = news_hold.NewsEvent(1, "arsenal", "Bukayo Saka", "status_change",
+                              NOW - timedelta(hours=2))  # before the sharp price: no hold
+    r = pu.price_matches({1: (.3, .3, .4)}, sharp, prices, params(), snaps, events={1: [old]})
+    assert r.iloc[0]["flag_h"] == "bet"
+
+
+# --- team-news agent -------------------------------------------------------------------------
+
+def test_team_news_end_to_end_with_holds(priced, tmp_path):
+    with session_scope(priced) as s:
+        s.add(_inj("chelsea", "Wesley Fofana", "out", NOW - timedelta(days=4), source="fpl",
+                   conf=1.0))
+    bad = (DATA / "team_news_reply_bad.json").read_text(encoding="utf-8")
+    good = (DATA / "team_news_reply_good.json").read_text(encoding="utf-8")
+    llm = fake_llm(bad, good, tmp_path=tmp_path)
+    fetcher = FakeFetcher()
+    t1 = NOW + timedelta(minutes=30)
+    out = team_news.run(engine=priced, now=t1, llm=llm, fetcher=fetcher, sources=SOURCES,
+                        state_dir=tmp_path / "state", leagues=["EPL"])
+    # The index page was read and only the Arsenal-Chelsea preview followed.
+    assert fetcher.urls == [INDEX_URL, PAGE_URL]
+    prompt = llm.provider.requests[0]["messages"][0]["content"]
+    assert "Wesley Fofana (Chelsea): FPL status out" in prompt and "Odegaard" in prompt
+    feedback = llm.provider.requests[1]["messages"][-1]["content"]
+    assert "Gabriel Jesus: name not found" in feedback
+    assert "team 'Manchester United' is not" in feedback
+    assert out["llm_calls"] == 1 and out["new_records"] == 5
+    assert out["low_confidence"] == 2 and out["held_bets"] == 1
+    with session_scope(priced) as s:
+        rows = {r.player: r for r in s.scalars(select(Injury).where(
+            Injury.source == "team_news"))}
+        assert rows["Martin Odegaard"].expected_return == "around three weeks"
+        assert rows["Martin Odegaard"].applied and not rows["Bukayo Saka"].applied
+        assert rows["Wesley Fofana"].source_url == FPL_URL
+        holds = s.scalars(select(NewsHold).order_by(NewsHold.player)).all()
+        # The Arsenal bet is held by key-player news on both sides (Odegaard out, Saka and
+        # Palmer doubtful): the opponent's news makes the sharp price just as stale.
+        assert {h.player for h in holds} == {"Bukayo Saka", "Martin Odegaard", "Cole Palmer"}
+        assert all(h.injury_id is not None and h.held_outcomes == "H" for h in holds)
+    # Same evidence again: no LLM call (would raise: no scripted reply left).
+    again = team_news.run(engine=priced, now=t1 + timedelta(minutes=5), llm=llm,
+                          fetcher=fetcher, sources=SOURCES, state_dir=tmp_path / "state",
+                          leagues=["EPL"])
+    assert again.get("llm_calls", 0) == 0 and again["evidence_unchanged"] == 1
+    # The next pricing run drops the pick; a fresh Pinnacle price brings it back.
+    out = pu.run(leagues=["EPL"], engine=priced, now=t1 + timedelta(minutes=10))
+    assert out["outcomes_news_hold"] == 1 and out["new_picks"] == 0
+    with session_scope(priced) as s:
+        insert_odds_snapshots(s, [
+            snap(1, "odds_api", "pinnacle", t1 + timedelta(minutes=20), 2.02, 3.62, 3.92),
+            snap(1, "odds_api", "fanduel", t1 + timedelta(minutes=20), 2.20, 3.30, 3.50)])
+    out = pu.run(leagues=["EPL"], engine=priced, now=t1 + timedelta(minutes=25))
+    assert out["new_picks"] == 1 and out.get("outcomes_news_hold", 0) == 0
+    assert out["holds_released"] == 3
+
+
+def test_team_news_without_evidence_makes_no_llm_call(engine, tmp_path):
+    out = team_news.run(engine=engine, now=NOW, llm=fake_llm(), fetcher=FakeFetcher(),
+                        sources=[], state_dir=tmp_path, leagues=["EPL"])
+    assert out["matches"] == 1 and out["no_evidence"] == 1
+
+
+def test_news_sources_must_be_approved(tmp_path):
+    p = tmp_path / "ns.yaml"
+    p.write_text("sources:\n  - {name: x, leagues: [EPL], url: 'https://a.example/'}\n")
+    with pytest.raises(Exception, match="approved_on"):
+        team_news.load_news_sources(p)
+    p.write_text("sources:\n  - {name: x, leagues: [EPL], url: 'https://a.example/',"
+                 " approved_on: soon}\n")
+    with pytest.raises(Exception, match="approved_on"):
+        team_news.load_news_sources(p)
+    approved = {x.name: x for x in team_news.load_news_sources()}
+    assert set(approved) == {"Sports Mole match previews", "ESPN injuries"}
+    assert all(x.credit_name and x.credit_url for x in approved.values())
+
+
+def test_trim_page_keeps_team_mentions():
+    text = "\n".join(["filler"] * 5000 + ["Arsenal team news: Saka doubtful"] + ["x"] * 10)
+    out = team_news.trim_page(text, ["Arsenal"], cap=2000)
+    assert "Saka doubtful" in out and len(out) <= 2000
+
+
+# --- data-QA agent ---------------------------------------------------------------------------
+
+def _qa_results():
+    return [
+        Check("3. team names map to team_id", "FAIL", 3, "sources checked: ['espn']",
+              [("espn", "EPL", "Man Utd FC, Nottm Forest, Wrexham")],
+              {"unmapped": {("espn", "EPL"): ["Man Utd FC", "Nottm Forest", "Wrexham"]}}),
+        Check("4a. odds within [1.01, 100], no NULLs", "FAIL", 1, "1 with NULL prices",
+              [(9, 1, "kalshi", "kalshi", "pre_close", 2.0, None, 3.0)]),
+        Check("5. duplicates", "PASS", 0),
+    ]
+
+
+def test_data_qa_applies_only_high_confidence_aliases(tmp_path):
+    teams_path = tmp_path / "teams.yaml"
+    shutil.copy(Path(__file__).parents[1] / "config" / "teams.yaml", teams_path)
+    reply = (DATA / "data_qa_reply.json").read_text(encoding="utf-8")
+    llm = fake_llm('{"aliases": [], "explanations": []}', reply, tmp_path=tmp_path)
+    path = data_qa.run(_qa_results(), llm=llm, now=NOW, teams_path=teams_path,
+                       qa_dir=tmp_path / "qa")
+    # First reply was rejected for missing entries.
+    assert "missing alias entries" in llm.provider.requests[1]["messages"][-1]["content"]
+    teams = {t.id: t for t in load_team_config(teams_path)}
+    assert "Nottm Forest" in teams["nottingham-forest"].aliases["espn"]  # 0.97: applied
+    assert "Man Utd FC" not in teams["manchester-united"].aliases["espn"]  # 0.90: waits
+    report = path.read_text(encoding="utf-8")
+    assert "## Aliases auto-applied" in report and "Nottm Forest" in report
+    assert "## Alias proposals waiting for you" in report and "Man Utd FC" in report
+    assert "NULL draw price" in report
+    logged = [json.loads(x) for x in
+              (tmp_path / "qa" / "applied_aliases.jsonl").read_text().splitlines()]
+    assert [(e["alias"], e["team_id"]) for e in logged] == [("Nottm Forest",
+                                                             "nottingham-forest")]
+    # Unchanged failures: no second LLM call (no scripted reply is left).
+    assert data_qa.run(_qa_results(), llm=llm, now=NOW, teams_path=teams_path,
+                       qa_dir=tmp_path / "qa") is None
+    # Only the edited line changed.
+    before = (Path(__file__).parents[1] / "config" / "teams.yaml").read_text(encoding="utf-8")
+    diff = [(a, b) for a, b in zip(before.splitlines(), teams_path.read_text(
+        encoding="utf-8").splitlines(), strict=True) if a != b]
+    assert len(diff) == 1 and diff[0][1].startswith("  nottingham-forest: {name: Nottingham")
+
+
+def test_data_qa_rejects_wrong_league_team():
+    teams = load_team_config()
+    _, payload = data_qa.build_prompt(_qa_results(), teams)
+    out = data_qa.QAOutput.model_validate_json(
+        (DATA / "data_qa_reply.json").read_text(encoding="utf-8"))
+    out.aliases[0].team_id = "barcelona"
+    assert any("not in EPL" in p for p in data_qa.check_output(out, payload, teams))
+
+
+def test_data_qa_does_nothing_without_failures(tmp_path):
+    assert data_qa.run([Check("5. duplicates", "PASS", 0)], llm=fake_llm(),
+                       qa_dir=tmp_path) is None
+
+
+def test_add_alias_extends_existing_source_to_a_list(tmp_path):
+    p = tmp_path / "teams.yaml"
+    shutil.copy(Path(__file__).parents[1] / "config" / "teams.yaml", p)
+    data_qa.add_alias(p, "arsenal", "espn", "Arsenal FC")
+    data_qa.add_alias(p, "nottingham-forest", "understat", "Nott'm: Forest")
+    teams = {t.id: t for t in load_team_config(p)}
+    assert teams["arsenal"].aliases["espn"] == ("Arsenal", "Arsenal FC")
+    assert teams["nottingham-forest"].aliases["understat"] == ("Nott'm: Forest",)
+
+
+# --- review agent ----------------------------------------------------------------------------
+
+def _review_reply(fig_bets, summary, sentence_fmt):
+    return json.dumps({"summary": summary, "pick_sentences": [
+        {"pick_id": b["pick_id"], "sentence": sentence_fmt.format(**b)} for b in fig_bets]})
+
+
+def test_review_rejects_ungrounded_numbers_and_writes_report(priced, tmp_path):
+    with session_scope(priced) as s:
+        fig = review.gather(s, NOW + timedelta(minutes=5))
+    (b,) = fig.bets
+    assert (b["book_price"], b["bookmaker"]) == ("+120", "fanduel")
+    bad = _review_reply(fig.bets, "One match was priced and one value bet was made; "
+                        "expect a 7% return.", "{bookmaker} has Arsenal at {book_price}.")
+    good = _review_reply(
+        fig.bets, "One match was priced and one value bet was made. None are settled yet, "
+        "and no news holds were needed.",
+        "{bookmaker} offers Arsenal at {book_price} against our fair price of {fair_price}, an "
+        "edge of {edge}; the line has not moved since it opened at {book_first_price}.")
+    llm = fake_llm(bad, good, tmp_path=tmp_path)
+    path = review.run(engine=priced, now=NOW + timedelta(minutes=5), llm=llm,
+                      out_dir=tmp_path / "weekly")
+    feedback = llm.provider.requests[1]["messages"][-1]["content"]
+    assert "numbers not in the input: 7" in feedback
+    assert "must quote fair_price" in feedback
+    text = path.read_text(encoding="utf-8")
+    assert "edge of " + b["edge"] in text and "There were no value bets" not in text
+    assert "1-800-GAMBLER" in text and path.name == "2026-11-20.md"
+
+
+def test_review_says_plainly_when_there_were_no_value_bets(engine, tmp_path):
+    llm = fake_llm('{"summary": "A quiet week with nothing priced.", "pick_sentences": []}',
+                   '{"summary": "There were no value bets this week. No matches were priced.",'
+                   ' "pick_sentences": []}')
+    path = review.run(engine=engine, now=NOW, llm=llm, out_dir=tmp_path)
+    assert "There were no value bets" in llm.provider.requests[1]["messages"][-1]["content"]
+    text = path.read_text(encoding="utf-8")
+    assert "**There were no value bets this week.**" in text
+    assert "None right now." in text
+
+
+def test_review_report_survives_agent_failure(engine, tmp_path):
+    llm = fake_llm("x", "x", "x")
+    path = review.run(engine=engine, now=NOW, llm=llm, out_dir=tmp_path)
+    assert "did not return a usable summary" in path.read_text(encoding="utf-8")
+
+
+def test_held_bets_are_listed_separately_in_the_review(priced):
+    with session_scope(priced) as s:
+        s.add(_inj("arsenal", "Bukayo Saka", "out", NOW + timedelta(minutes=10), "key"))
+    with session_scope(priced) as s:
+        fig = review.gather(s, NOW + timedelta(minutes=20))
+    assert fig.bets == [] and len(fig.held) == 1
+    assert "Bukayo Saka (status_change" in fig.held[0]["held_because"]
+
+
+def test_pick_rows_are_not_mutated_by_agents(priced, tmp_path):
+    """Agents never write predictions/picks; holds live in their own table."""
+    with session_scope(priced) as s:
+        before = [(p.id, p.price, p.ev) for p in s.scalars(select(Pick))]
+        n_pred = len(s.scalars(select(Prediction)).all())
+        s.add(_inj("arsenal", "Bukayo Saka", "out", NOW + timedelta(minutes=10), "key"))
+    with session_scope(priced) as s:
+        news_hold.refresh_holds(s, NOW + timedelta(minutes=20))
+    with session_scope(priced) as s:
+        assert [(p.id, p.price, p.ev) for p in s.scalars(select(Pick))] == before
+        assert len(s.scalars(select(Prediction)).all()) == n_pred
+
+
+def test_provider_failure_is_not_marked_as_extracted(priced, tmp_path):
+    class Down(FakeProvider):
+        def complete(self, *a, **k):
+            raise ConnectionError("network down")
+
+    with session_scope(priced) as s:
+        s.add(_inj("chelsea", "Wesley Fofana", "out", NOW - timedelta(days=4), source="fpl",
+                   conf=1.0))
+    out = team_news.run(engine=priced, now=NOW, llm=LLM(Down(), "claude-haiku-5-5", None),
+                        fetcher=FakeFetcher(), sources=[], state_dir=tmp_path,
+                        leagues=["EPL"])
+    assert out["llm_failed"] == 1 and not list(tmp_path.glob("match-*.json"))
+
+
+# --- approved sources (2026-11-27): ESPN injuries JSON, Sports Mole index, facts only --------
+
+ESPN_SAMPLE = {"timestamp": "2026-11-27T10:00Z", "status": "success", "injuries": [
+    {"id": "359", "displayName": "Arsenal", "injuries": [
+        {"status": "Out", "shortComment": "Ankle injury.", "date": "2026-11-25T10:00Z",
+         "athlete": {"displayName": "Martin Odegaard"},
+         "details": {"type": "Ankle", "returnDate": "2026-12-14"}},
+        {"status": "Day-To-Day", "athlete": {"displayName": "Bukayo Saka"}}]},
+    {"id": "363", "displayName": "Everton", "injuries": [
+        {"status": "Out", "athlete": {"displayName": "Someone Else"}}]}]}
+
+
+class FakeEspnClient:
+    def __init__(self, payload):
+        self.payload, self.calls = payload, 0
+
+    def get_json(self, path, max_age=None):
+        self.calls += 1
+        if isinstance(self.payload, Exception):
+            raise self.payload
+        return self.payload
+
+
+ESPN_SRC = team_news.NewsSource(
+    name="ESPN injuries", leagues=["EPL"], kind="espn_injuries", approved_on="2026-11-27",
+    url="https://site.web.api.espn.com/apis/site/v2/sports/soccer/{espn}/injuries")
+
+
+def _match():
+    return Match(id=1, league="EPL", season="2627", kickoff_utc=KO, home_id="arsenal",
+                 away_id="chelsea")
+
+
+def test_espn_injuries_parsed_and_filtered_to_the_two_teams():
+    espn = team_news.EspnInjuries(FakeEspnClient(ESPN_SAMPLE))
+    ev = team_news.espn_injury_evidence(ESPN_SRC, _match(), ["Arsenal"], ["Chelsea"], espn)
+    assert ev.url.endswith("/eng.1/injuries") and ev.kind == "espn_injuries"
+    assert ("Martin Odegaard (Arsenal): ESPN status Out; Ankle Ankle injury.; "
+            "return date 2026-12-14") in ev.text
+    assert "Bukayo Saka (Arsenal): ESPN status Day-To-Day" in ev.text
+    assert "Someone Else" not in ev.text
+    team_news.espn_injury_evidence(ESPN_SRC, _match(), ["Arsenal"], ["Chelsea"], espn)
+    assert espn.client.calls == 1  # one call per league per run
+
+
+@pytest.mark.parametrize("payload", [
+    {"timestamp": "x", "status": "success", "season": {}, "injuries": []},  # seen live
+    {"unexpected": True}, [], None, {"injuries": [{"displayName": "Arsenal",
+                                                   "injuries": [{"status": "Out"}]}]},
+    ConnectionError("down")])
+def test_espn_injuries_empty_or_odd_payloads_give_no_evidence(payload):
+    from oddsmaker.ingest.api import ApiError
+
+    if isinstance(payload, ConnectionError):
+        payload = ApiError("espn_injuries /eng.1/injuries: ConnectionError")
+    espn = team_news.EspnInjuries(FakeEspnClient(payload))
+    assert team_news.espn_injury_evidence(ESPN_SRC, _match(), ["Arsenal"], ["Chelsea"],
+                                          espn) is None
+
+
+def test_team_news_runs_with_empty_espn_lists(engine, tmp_path):
+    espn = team_news.EspnInjuries(FakeEspnClient({"injuries": []}))
+    out = team_news.run(engine=engine, now=NOW, llm=fake_llm(), fetcher=FakeFetcher(),
+                        sources=[ESPN_SRC], state_dir=tmp_path, leagues=["EPL"], espn=espn)
+    assert out["no_evidence"] == 1 and out["matches_with_espn_injuries"] == 0
+
+
+def test_index_links_whole_word_and_preview_only():
+    src = team_news.NewsSource(name="sm", leagues=["EPL"], url=INDEX_URL, kind="index",
+                               max_links=1, link_must_contain="/preview/",
+                               approved_on="2026-11-27")
+
+    class Idx(FakeFetcher):
+        def fetch(self, url):
+            self.urls.append(url)
+            if url == INDEX_URL:
+                return PageText(url, "", [
+                    {"text": "Arsenal v Chelsea live blog",
+                     "href": "https://news.example.org/live/arsenal-chelsea"},
+                    {"text": "Arsenal vs. Chelsea",
+                     "href": "https://news.example.org/football/arsenal/preview/"
+                             "arsenal-vs-chelsea-prediction-team-news-lineups_1.html"}], NOW)
+            return PageText(url, "Arsenal team news: Saka doubtful", [], NOW)
+
+    f = Idx()
+    ev = team_news.page_evidence([src], _match(), ["Arsenal"], ["Chelsea"], f)
+    assert len(ev) == 1 and "/preview/" in ev[0].url
+    assert not team_news._mentions_team("winter break preview", ["Inter"])
+    assert team_news._mentions_team("Inter vs. Milan", ["Inter"])
+
+
+def test_reason_must_be_a_short_fact_not_article_text():
+    import pydantic
+
+    rec = dict(player="A B", team="Arsenal", status="out", importance="key",
+               source_url=PAGE_URL, confidence=0.9)
+    team_news.PlayerRecord(**rec, reason="hamstring injury")
+    with pytest.raises(pydantic.ValidationError):
+        team_news.PlayerRecord(**rec, reason="x" * (team_news.REASON_MAX + 1))
+
+
+def test_page_text_cache_is_purged_after_two_days(tmp_path):
+    import os
+    import time
+
+    from oddsmaker.ingest.pages import PlaywrightFetcher
+
+    f = PlaywrightFetcher(cache_dir=tmp_path, robots=type("R", (), {"throttle": None})())
+    old, new = tmp_path / "h" / "old.json", tmp_path / "h" / "new.json"
+    old.parent.mkdir()
+    old.write_text("{}"), new.write_text("{}")
+    t = time.time() - 3 * 86400
+    os.utime(old, (t, t))
+    assert f.purge_text_older_than(timedelta(days=2)) == 1
+    assert not old.exists() and new.exists()
+
+
+def test_finished_matches_are_committed_before_a_later_failure(engine, tmp_path):
+    """A run stopped mid-way keeps earlier matches' records (commit per match)."""
+    with session_scope(engine) as s:
+        s.add(Team(id="everton", name="Everton", league="EPL"))
+        s.add(Team(id="fulham", name="Fulham", league="EPL"))
+        s.flush()
+        s.add(Match(id=2, league="EPL", season="2627", kickoff_utc=KO + timedelta(hours=2),
+                    home_id="everton", away_id="fulham", status="scheduled"))
+        s.add_all([_inj("chelsea", "Wesley Fofana", "out", NOW - timedelta(days=1),
+                        source="fpl", conf=1.0),
+                   _inj("fulham", "Raul Jimenez", "out", NOW - timedelta(days=1),
+                        source="fpl", conf=1.0)])
+    good = json.dumps({"records": [{
+        "player": "Wesley Fofana", "team": "Chelsea", "status": "out", "reason": "knee",
+        "expected_return": None, "importance": "rotation", "source_url": FPL_URL,
+        "confidence": 0.95}]})
+
+    def boom(messages):
+        raise KeyboardInterrupt  # the run is stopped during the second match
+
+    with pytest.raises(KeyboardInterrupt):
+        team_news.run(engine=engine, now=NOW, llm=fake_llm(good, boom), fetcher=FakeFetcher(),
+                      sources=[], state_dir=tmp_path, leagues=["EPL"])
+    with session_scope(engine) as s:
+        assert [r.player for r in s.scalars(select(Injury).where(
+            Injury.source == "team_news"))] == ["Wesley Fofana"]
+    assert [f.name for f in tmp_path.glob("match-*.json")] == ["match-1.json"]

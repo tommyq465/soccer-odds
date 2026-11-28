@@ -101,3 +101,30 @@ and made outside the job's guard; no code calls that endpoint. Every call is log
 `data/odds_api_usage.jsonl`. Expected use with a 30-min cron (free-tier-guard simulation, 2026-11-19, after the
 per-league dedupe fix): about 175 credits per 30 days (~22 opening + ~150 pre-close pulls, one per kickoff
 window); ~40 windows/week would be about 200.
+
+## Team-news pages (Phase 5, candidates checked 2026-11-19)
+
+**Approved by the owner on 2026-11-27:** Sports Mole previews and the ESPN injuries JSON (see
+`config/news_sources.yaml`). Conditions: store only extracted facts and the page URL, never article text, and
+credit the source with a link on the site; handle ESPN's empty lists without errors. Sports Mole is read from one
+index, `https://www.sportsmole.co.uk/football/preview/` (robots.txt re-checked 2026-11-27: `/football/preview/`
+is not disallowed for `*`; only `/preview/preview-index/` is), following the one preview link per match whose
+text or URL names both teams. The per-league hubs list only past previews, so they are not used.
+
+The team-news agent fetches only pages listed in `config/news_sources.yaml`, and an entry needs the owner's
+`approved_on` date. Fetching is done by `src/oddsmaker/ingest/pages.py` (Playwright): robots.txt checked for our
+`oddsmaker` token, >= 3 s between page loads, our User-Agent, cached, each page at most once a day. Findings
+below are from reading each site's robots.txt and terms on 2026-11-19 (via a web-fetch tool; short quotes):
+
+| Site | Leagues | robots.txt (`*`) | Terms on automated access / reuse | Verdict |
+|---|---|---|---|---|
+| Sports Mole (sportsmole.co.uk) previews "X vs Y - prediction, team news, lineups" | all five | preview paths allowed; no crawl-delay; no AI-bot rules | no scraping or AI clause found; "You may use the Site only for personal, private, and non-commercial purposes"; broad reproduction ban (we store extracted facts, not text) | **best candidate** (static HTML, prose team news + predicted XI); index page -> per-match previews |
+| ESPN injuries JSON (`site.web.api.espn.com/.../soccer/{eng.1..fra.1}/injuries`) | all five | n/a (API host) | ESPN terms not checked; same undocumented API family CLAUDE.md already approves | **candidate**, but every league returned `"injuries": []` on 2026-11-19, so the schema is unverified; would be a JSON source, not a Playwright page |
+| PhysioRoom EPL injury table | EPL only | allowed | "You must not reproduce, duplicate, copy or resell any part of our website"; no scraping clause | possible, but EPL is already covered by FPL and the table looked stale (titled 2025/26) |
+| Premier League official injury page | EPL | allowed | bans "creating a database ... that includes material downloaded" from the site | **no** |
+| Bundesliga official team-news articles | BUN | allowed (even AI bots) | Terms 6.2: "Any automated programmes, applets, bots or similar technologies may not be used to access, analyse or download the content" | **no** |
+| RotoWire injury report / lineups | all five | allowed | Art. VI bans "access, collect, harvest, or extract ... by any automated means"; Art. VII bans AI use | **no** |
+| Sportsgambler injuries | 4-5 leagues | allowed | bans automated access and AI use (quotes from a summary; not verified verbatim) | **no** |
+| LaLiga official | LALIGA | `Crawl-delay: 30` | personal, non-commercial use only | no injury page found |
+| Ligue 1 / Lega Serie A official | LIGUE1 / SERIEA | allowed | reproduction needs written authorisation (Ligue 1); Serie A terms not retrieved | no injury page found |
+| Premier Injuries, Transfermarkt, BBC Sport | - | could not be read (HTTP 403 / fetch refused) | unknown | not proposed |

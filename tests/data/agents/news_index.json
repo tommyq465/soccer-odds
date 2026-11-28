@@ -1,0 +1,7 @@
+{"url": "https://news.example.org/premier-league/previews/",
+ "text": "Premier League previews\nArsenal vs Chelsea - prediction, team news, lineups\nEverton vs Fulham - prediction, team news, lineups",
+ "links": [
+  {"text": "Arsenal vs Chelsea - prediction, team news, lineups", "href": "https://news.example.org/football/arsenal-vs-chelsea-team-news"},
+  {"text": "Everton vs Fulham - prediction, team news, lineups", "href": "https://news.example.org/football/everton-vs-fulham-team-news"},
+  {"text": "Privacy", "href": "https://news.example.org/privacy"}
+ ]}

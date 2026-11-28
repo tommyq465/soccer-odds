@@ -1,0 +1,5 @@
+{"records": [
+ {"player": "Martin Odegaard", "team": "Arsenal", "status": "out", "reason": "ankle injury", "expected_return": "around three weeks", "importance": "key", "source_url": "https://news.example.org/football/arsenal-vs-chelsea-team-news", "confidence": 0.9},
+ {"player": "Gabriel Jesus", "team": "Arsenal", "status": "doubtful", "reason": "knock", "expected_return": null, "importance": "key", "source_url": "https://news.example.org/football/arsenal-vs-chelsea-team-news", "confidence": 0.5},
+ {"player": "Cole Palmer", "team": "Manchester United", "status": "doubtful", "reason": "groin", "expected_return": null, "importance": "key", "source_url": "https://news.example.org/football/arsenal-vs-chelsea-team-news", "confidence": 0.6}
+]}

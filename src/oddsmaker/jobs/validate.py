@@ -1,9 +1,11 @@
 """Read-only data validation (the checks in .claude/agents/data-validator.md).
 
-Run: python -m oddsmaker.jobs.validate [--database-url URL] [--strict]
+Run: python -m oddsmaker.jobs.validate [--database-url URL] [--strict] [--qa]
 
 Prints a pass/fail table and up to 20 offending rows per check. With --strict, exits 1 on FAIL.
 Never writes to the database or the network (it reads cached source files for team names).
+With --qa, a FAIL starts the data-QA agent (agents/data_qa.py), which writes
+reports/qa/<date>.md and may auto-apply alias mappings with confidence >= 0.95.
 """
 
 from __future__ import annotations
@@ -49,6 +51,7 @@ class Check:
     count: int
     detail: str = ""
     rows: list = field(default_factory=list)
+    data: dict = field(default_factory=dict)  # structured details for the data-QA agent
 
 
 def expected_matches(league: str, season: str) -> int:
@@ -194,7 +197,8 @@ def check_team_names(engine: Engine) -> Check:
     if missing:
         detail += f"; NOT checked (no cached data): {missing}"
     return Check("3. team names map to team_id", status, sum(len(n) for n in
-                 resolver.unmapped.values()), detail, rows)
+                 resolver.unmapped.values()), detail, rows,
+                 {"unmapped": {k: sorted(v) for k, v in sorted(resolver.unmapped.items())}})
 
 
 def check_odds_range(engine: Engine) -> Check:
@@ -423,9 +427,16 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Validate the oddsmaker database (read-only).")
     parser.add_argument("--database-url")
     parser.add_argument("--strict", action="store_true", help="exit 1 if any check FAILs")
+    parser.add_argument("--qa", action="store_true",
+                        help="on FAIL, run the data-QA agent (LLM; writes reports/qa/<date>.md)")
     args = parser.parse_args(argv)
-    results = run_all(get_engine(args.database_url))
+    engine = get_engine(args.database_url)
+    results = run_all(engine)
     print(format_report(results))
+    if args.qa and any(c.status == "FAIL" for c in results):
+        from oddsmaker.agents import data_qa
+
+        data_qa.run(results)
     if args.strict and any(c.status == "FAIL" for c in results):
         sys.exit(1)
 

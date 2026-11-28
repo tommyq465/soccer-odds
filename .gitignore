@@ -5,6 +5,7 @@
 
 # Local data and caches
 data/
+!tests/data/
 *.db
 *.db-journal
 .cache/

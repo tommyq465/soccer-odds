@@ -21,6 +21,8 @@ ADDED_COLUMNS = (
     ("picks", "sharp_source"),  # Phase 4 (user decision 2026-11-19: recompute picks from the DB)
     ("picks", "sharp_taken_at"),
     ("picks", "p_sharp"),
+    ("injuries", "expected_return"),  # Phase 5 (user-approved 2026-11-19)
+    ("injuries", "source"),
 )
 
 

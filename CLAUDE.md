@@ -81,7 +81,10 @@ tests/  reports/  docs/  .github/workflows/
 - `odds_snapshots(match_id, source, bookmaker, kind, taken_at, home, draw, away, spread_home/draw/away)` with
   decimal odds and kind = opening | pre_close | live | closing (spreads in dollars, exchange prices only)
 - `lineups(match_id, team_id, player, player_ref, position, starter, formation, source, taken_at)` (append-only)
-- `injuries(match_id, team_id, player, status, reason, importance, source_url, confidence, applied, taken_at)`
+- `injuries(match_id, team_id, player, status, reason, importance, source_url, confidence, applied, taken_at,
+  expected_return, source)`; `applied` = confidence >= 0.7 (may be shown as fact), `source` = fpl | team_news
+- `news_holds(match_id, team_id, player, trigger, injury_id, lineup_taken_at, event_at, prediction_id,
+  held_outcomes, sharp_source, sharp_taken_at, created_at, released_at, release_sharp_taken_at)`
 - `predictions(id, match_id, created_at, model_version, p_model_h/d/a, p_sharp_h/d/a, p_final_h/d/a,
   sharp_source, sharp_taken_at)`
 - `picks(id, prediction_id, outcome, bookmaker, price, ev, stake_frac, sharp_source, sharp_taken_at, p_sharp,
@@ -99,6 +102,10 @@ tests/  reports/  docs/  .github/workflows/
   else a Kalshi midpoint within 2 h with spreads <= 6c, else no pick). Fair odds for display use the latest
   sharp price and store its age (`predictions.sharp_taken_at`). Exception to the freeze, 2026-11-19
   (`reports/pricing_notes.md`).
+- News hold (exception 2, 2026-11-19): a value bet whose deciding sharp price predates key-player news for its
+  match (status change, or a key player left out of a confirmed lineup) is held until a newer sharp price
+  judges it. Holds only remove bets (`pricing/news_hold.py`).
+- MIN_EV: `config/pricing.yaml` is authoritative (frozen); `.env` `MIN_EV` is ignored with a warning.
 - Stake = 0.25 * Kelly, where Kelly = (b*p - (1-p))/b and b = decimal - 1. Cap at 2% of bankroll.
 - Metrics: RPS (primary), log loss, Brier, calibration, CLV.
 

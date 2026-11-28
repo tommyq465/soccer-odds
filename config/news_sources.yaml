@@ -1,0 +1,52 @@
+# Team-news pages fetched by the team-news agent (src/oddsmaker/agents/team_news.py).
+#
+# Only sources the project owner has approved go here (CLAUDE.md: check robots.txt and terms
+# first; never scrape sportsbooks). Each entry needs `approved_on`; entries without it are
+# refused at load time. Pages are fetched with Playwright: robots.txt checked for the
+# "oddsmaker" token, >= 3 s between requests, descriptive User-Agent, cached, and each page
+# fetched at most once a day.
+#
+# Fields:
+#   name         short label
+#   leagues      list of our league codes (EPL, LALIGA, BUN, SERIEA, LIGUE1)
+#   url          the page to fetch
+#   kind         page  = the page itself lists team news
+#                index = a listing page; links whose text or URL names both teams of an
+#                        upcoming match are followed (at most `max_links` per match)
+#                espn_injuries = ESPN's injuries JSON API (url is a template with {espn})
+#   max_links    (index only) default 2
+#   link_must_contain  (index only) followed links must contain this text
+#   approved_on  YYYY-MM-DD, the date the owner approved this source
+#   credit_name / credit_url  the site credits the source with this link wherever its facts appear
+#   terms_note   what robots.txt / the terms allow, and when it was checked
+#
+# Storage rule for every source (owner condition, 2026-11-27): only extracted facts (player,
+# status, a short reason, expected return, importance, confidence) and the page URL are stored.
+# Article text is never written to the database, the repo or the site; the local page cache
+# (data/cache/pages/, gitignored) exists only for the once-a-day fetch rule and is purged after
+# 2 days. Candidates and their terms: docs/sources.md, "Team-news pages".
+sources:
+  - name: Sports Mole match previews
+    leagues: [EPL, LALIGA, BUN, SERIEA, LIGUE1]
+    url: https://www.sportsmole.co.uk/football/preview/
+    kind: index
+    max_links: 1
+    link_must_contain: /preview/
+    approved_on: 2026-11-27
+    credit_name: Sports Mole
+    credit_url: https://www.sportsmole.co.uk/
+    terms_note: >-
+      robots.txt (re-checked 2026-11-27) allows /football/ and /football/preview/ for *; terms
+      allow "personal, private, and non-commercial purposes" and ban reproduction, so we store
+      facts and the URL only and credit the source.
+  - name: ESPN injuries
+    leagues: [EPL, LALIGA, BUN, SERIEA, LIGUE1]
+    url: https://site.web.api.espn.com/apis/site/v2/sports/soccer/{espn}/injuries
+    kind: espn_injuries
+    approved_on: 2026-11-27
+    credit_name: ESPN
+    credit_url: https://www.espn.com/soccer/
+    terms_note: >-
+      Same undocumented ESPN site API family as the approved scoreboard/summary endpoints; cached
+      6 h, one call per league per run. Returned empty injury lists on 2026-11-19 and 2026-11-27;
+      empty lists and schema changes are handled without errors.

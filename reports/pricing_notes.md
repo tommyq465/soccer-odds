@@ -83,6 +83,24 @@ may be changed because of how it performed on 2024/25 or later matches.
 - Code: `features/live.decision_sharp` (`DECISION_MAX_AGE`, `DECISION_MAX_SPREAD`) and
   `jobs/price_upcoming.price_matches`; tests in `tests/test_price_upcoming.py`.
 
+### Exception 2 (2026-11-19): news holds remove value bets after key-player news
+
+- **Decision (project owner, Phase 5 instructions, 2026-11-19), made on principle, not from results.** No live
+  pick had been settled and no backtest number was looked at.
+- **Rule:** a value bet is held (no pick; flag `news_hold`) when key-player news for its match arrived after
+  the sharp price that judged it: a key player's availability changes (FPL feed or team-news record, any
+  confidence), or a confirmed lineup leaves a key player out of the XI who was not already known to be out.
+  "Key" comes from the team-news agent's latest record for the player. The bet can stand again once a sharp
+  price taken after the news judges the book price (the usual 2-hour decision rule).
+- **Holds only remove bets.** They never create a pick, never change a probability, fair price, EV or stake, and
+  the model (w = 0) is untouched. Low-confidence records may trigger a hold but are never shown as fact
+  (`injuries.applied` = confidence >= 0.7).
+- **Unchanged:** everything listed under exception 1. The backtest is unaffected (no news data, no LLM output
+  for past matches).
+- **Effect on live results:** from the first `price_upcoming` run after the Phase 5 commit. Holds are stored in
+  `news_holds` (with the injury or lineup behind each), so live ROI/CLV with and without holds can be told apart.
+- Code: `pricing/news_hold.py`, `jobs/price_upcoming.price_matches(events=...)`; tests in `tests/test_agents.py`.
+
 ## Leakage audit
 
 The `leakage-auditor` subagent reviewed the pricing backtest twice on 2026-11-16, before and after the

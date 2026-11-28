@@ -1,0 +1,7 @@
+{"records": [
+ {"player": "Martin Odegaard", "team": "Arsenal", "status": "out", "reason": "ankle injury", "expected_return": "around three weeks", "importance": "key", "source_url": "https://news.example.org/football/arsenal-vs-chelsea-team-news", "confidence": 0.9},
+ {"player": "Bukayo Saka", "team": "Arsenal", "status": "doubtful", "reason": "tight hamstring", "expected_return": null, "importance": "key", "source_url": "https://news.example.org/football/arsenal-vs-chelsea-team-news", "confidence": 0.6},
+ {"player": "Ben White", "team": "Arsenal", "status": "available", "reason": "returned to full training", "expected_return": null, "importance": "rotation", "source_url": "https://news.example.org/football/arsenal-vs-chelsea-team-news", "confidence": 0.8},
+ {"player": "Cole Palmer", "team": "Chelsea", "status": "doubtful", "reason": "groin problem", "expected_return": null, "importance": "key", "source_url": "https://news.example.org/football/arsenal-vs-chelsea-team-news", "confidence": 0.65},
+ {"player": "Wesley Fofana", "team": "Chelsea", "status": "out", "reason": "knee injury", "expected_return": "early December", "importance": "rotation", "source_url": "https://fantasy.premierleague.com/api/bootstrap-static/", "confidence": 0.95}
+]}

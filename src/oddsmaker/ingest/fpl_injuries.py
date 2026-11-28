@@ -12,8 +12,8 @@ Run: python -m oddsmaker.ingest.fpl_injuries [--dry-run]
 - reason = FPL `news` text, plus the chance of playing when FPL gives one.
 - match_id = the team's next scheduled match in our DB (NULL if none is loaded yet).
 - confidence = 1.0 (structured feed from the league's own game, not text extraction).
-  importance stays NULL and applied stays False: the Phase 5 team-news agent and its deterministic
-  adjustment decide both.
+  importance stays NULL (the Phase 5 team-news agent classifies it in its own records);
+  applied = True (confidence 1.0 >= 0.7, so the record may be shown as fact). source = 'fpl'.
 - Idempotent: a row is written only when (status, reason, match_id) differs from the player's last
   stored record, so the table is a change log.
 """
@@ -26,7 +26,7 @@ import re
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from oddsmaker.db.models import Injury, Match
@@ -80,8 +80,11 @@ def next_matches(session: Session, now: datetime) -> dict[str, int]:
 
 
 def latest_records(session: Session) -> dict[tuple[str, str], Injury]:
-    """(team_id, player) -> most recent FPL-sourced record."""
-    q = select(Injury).where(Injury.source_url == SOURCE_URL).order_by(Injury.taken_at, Injury.id)
+    """(team_id, player) -> most recent FPL-feed record (pre-Phase-5 rows have source NULL;
+    team-news agent rows that cite the FPL URL have source 'team_news' and are excluded)."""
+    q = (select(Injury).where(Injury.source_url == SOURCE_URL,
+                              or_(Injury.source == SOURCE, Injury.source.is_(None)))
+         .order_by(Injury.taken_at, Injury.id))
     return {(r.team_id, r.player): r for r in session.scalars(q)}
 
 
@@ -122,7 +125,8 @@ def ingest(dry_run: bool = False, engine=None, now: datetime | None = None) -> d
             stats[status] += 1
             new.append(Injury(match_id=match_id, team_id=team_id, player=name, status=status,
                               reason=reason, importance=None, source_url=SOURCE_URL,
-                              confidence=1.0, applied=False, taken_at=now))
+                              confidence=1.0, applied=True, taken_at=now,
+                              source=SOURCE))
         stats["new_records"] = len(new)
         if not dry_run:
             s.add_all(new)

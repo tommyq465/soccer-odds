@@ -163,8 +163,53 @@ class Injury(Base):
     importance: Mapped[str | None] = mapped_column(String(16))  # key | rotation | fringe
     source_url: Mapped[str | None] = mapped_column(Text)
     confidence: Mapped[float | None] = mapped_column(Float)
+    # Phase 5: True when the record may be shown on the site as fact (confidence >= 0.7).
+    # Low-confidence records are stored and may still trigger a news hold (holds only remove
+    # bets), but are never displayed as fact.
     applied: Mapped[bool] = mapped_column(Boolean, default=False)
     taken_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    # Added in Phase 5 (user-approved 2026-11-19). NULL on older rows.
+    expected_return: Mapped[str | None] = mapped_column(Text)  # free text, e.g. "early December"
+    # Who wrote the row: 'fpl' (structured FPL feed, ingest/fpl_injuries.py) or 'team_news'
+    # (LLM extraction validated by agents/team_news.py). NULL on pre-Phase-5 FPL rows.
+    source: Mapped[str | None] = mapped_column(String(32))
+
+
+HOLD_TRIGGERS = ("status_change", "lineup_omission")
+
+
+class NewsHold(Base):
+    """A value bet held back because key-player news arrived after the sharp price behind it.
+
+    Deterministic (pricing/news_hold.py). One row per (match, news event); prediction_id is the
+    first prediction whose value bet the event held (later predictions add no row). A hold is
+    active until a sharp price taken after ``event_at`` exists; then ``released_at`` and
+    ``release_sharp_taken_at`` are filled in (the only columns ever updated). Added in Phase 5
+    (user-approved 2026-11-19).
+    """
+
+    __tablename__ = "news_holds"
+    __table_args__ = (
+        UniqueConstraint("match_id", "trigger", "team_id", "player", "event_at",
+                         name="uq_news_hold"),
+        CheckConstraint(f"trigger IN {HOLD_TRIGGERS}", name="ck_hold_trigger"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    match_id: Mapped[int] = mapped_column(ForeignKey("matches.id"), index=True)
+    team_id: Mapped[str] = mapped_column(ForeignKey("teams.id"))
+    player: Mapped[str] = mapped_column(String(128))
+    trigger: Mapped[str] = mapped_column(String(16))
+    injury_id: Mapped[int | None] = mapped_column(ForeignKey("injuries.id"))
+    lineup_taken_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    event_at: Mapped[datetime] = mapped_column(UTCDateTime)  # when we learned the news
+    prediction_id: Mapped[int | None] = mapped_column(ForeignKey("predictions.id"))
+    held_outcomes: Mapped[str] = mapped_column(String(8))  # e.g. "H" or "H,A"
+    sharp_source: Mapped[str | None] = mapped_column(String(32))  # the stale sharp price
+    sharp_taken_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    released_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    release_sharp_taken_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
 
 class Prediction(Base):

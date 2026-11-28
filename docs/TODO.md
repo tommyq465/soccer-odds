@@ -56,8 +56,8 @@ Deferred items. Check this file at the start of every phase.
 ## Open after Phase 3
 - [ ] **The model has no weight (w = 0).** Refit w (rerun `pricing_backtest`) whenever p_model changes, first
   of all when the xG Dixon-Coles version exists. Until w > 0 the "check news" flag cannot fire.
-- [ ] **Phase 5:** read w / MIN_EV from `config/pricing.yaml`. `MIN_EV` in `.env` (`Settings.min_ev`) also
-  exists; decide which one wins (suggest: `.env` overrides the fitted value only when set).
+- [x] **Phase 5:** w / MIN_EV come from `config/pricing.yaml`. User decision 2026-11-19: pricing.yaml wins;
+  `price_upcoming` warns and ignores a different `.env` MIN_EV.
 - [x] **Live p_sharp fallback is the Kalshi midpoint** (done in Phase 4: `jobs/price_upcoming.sharp_order`).
   Pinnacle is still on The Odds API (checked 2026-11-19), so Kalshi is only the fallback. The backtest used the
   Betfair Exchange and then the market average instead, because there is no Kalshi history.
@@ -86,9 +86,9 @@ Deferred items. Check this file at the start of every phase.
   by time.
 - [ ] **Matches beyond the 5-day odds pull are priced on Kalshi alone** (no Indiana prices yet, so no picks).
   Expected; they move to Pinnacle once the opening pull reaches them.
-- [ ] **Lineups are not yet a model input**, nor are injuries. Phase 5 turns them into the capped
-  expected-goals adjustment. The real lineups run on 2026-11-19 had no match within 90 minutes, so it
-  stored nothing; the parser is covered by tests.
+- [x] **Lineups / injuries as inputs.** Phase 5 (user's instructions, 2026-11-19) replaced the planned
+  capped xG adjustment with the news-hold rule (w = 0, so the model would not move prices anyway).
+  Lineups and injuries trigger holds; they are still not model inputs.
 - [ ] **Results for live matches:** `ingest.fixtures` fills scores from football-data.org (COALESCE, never
   clears), and football-data.co.uk remains the source of shots. Make the daily results refresh part of the
   Phase 6 schedule so the models train on last weekend's games.
@@ -101,8 +101,53 @@ Deferred items. Check this file at the start of every phase.
 - [ ] **Phase 7 site: show "as of"** from `predictions.sharp_taken_at` next to the fair odds.
 - [ ] **CLV must use snapshots taken after the pick** (the last pre_close before kickoff, and after the
   prediction's created_at), or a pick made after the final pull gets zero CLV by construction.
-- [ ] **MIN_EV source:** `price_upcoming` uses `config/pricing.yaml` (`min_ev` = 0.03, identical to `.env`).
-  Still decide the override rule in Phase 5 (see above).
+- [x] **MIN_EV source:** decided in Phase 5 (see above).
+
+## Done in Phase 5
+- [x] Schema (user-approved 2026-11-19): `injuries.expected_return`, `injuries.source`, table `news_holds`.
+- [x] Agents: `agents/llm.py` (anthropic | ollama, pydantic JSON, retries with feedback, token/cost log in
+  `data/llm_usage.jsonl`), `team_news.py`, `data_qa.py` (`validate --qa`), `review.py`.
+- [x] News-hold rule (exception 2 in `reports/pricing_notes.md`), wired into `price_upcoming`.
+
+## Open after Phase 5
+- [x] **Team-news sources approved (2026-11-27):** Sports Mole previews (index
+  `https://www.sportsmole.co.uk/football/preview/`, one preview per match) and the ESPN injuries JSON.
+  Conditions: store only extracted facts and the page URL, never article text (reason <= 80 chars,
+  expected_return <= 40; page cache purged after 2 days); credit each source with a link on the site.
+- [x] **LLM provider:** the owner chose Ollama (local, free), 2026-11-27. `OLLAMA_NUM_CTX` (default 16384)
+  is sent with every call so long prompts are not silently cut.
+- [ ] **First real team-news run (2026-11-28, Ollama qwen2.5:7b, EPL, 9 matches, 54 records).** Status agreed
+  with FPL on 50 of 54 records (93%). Problems to fix before relying on it:
+  - **Recall 54 of ~81** real FPL absences (4 FPL rows are departures / "not included in squad", not injuries).
+    The model dropped most of one team in 4 matches (Tottenham 0 of 8, Hull, Liverpool, Man Utd). Try one LLM call
+    per team instead of per match, or build FPL-cited records deterministically and use the LLM only for pages.
+  - **Confidence is always 1.0** with this model, so `applied` (shown as fact) is true for every record and the
+    0.7 rule filters nothing. Consider a deterministic confidence (source type, agreement between sources).
+  - **"Expected back <date>" with 0% chance** was labelled doubtful 4 times (FPL: out). Add an explicit rule to
+    the prompt or map FPL statuses deterministically.
+  - **Speed:** about 6 min per match on this laptop's CPU (about 4 h for a 40-match weekend). GitHub Actions
+    runners have no Ollama: Phase 6 must either run the agent locally on a schedule or use another provider.
+  - `ingest/fpl_injuries.DEPARTED` misses "has departed the club", "has returned to <club>" and "not included
+    in squad", so those players are stored as out.
+  - No holds yet: 19 key-player news events in the window, but no current value bets (last odds pull and
+    pricing run 2026-11-19). Holds start once Phase 6 schedules the odds pulls and `price_upcoming`.
+- [ ] **Phase 6 schedule:** `team_news` after `fpl_injuries` and `lineups`, before `price_upcoming`;
+  `validate --strict --qa` daily; `review` weekly. Re-extraction happens only when a match's evidence changes.
+- [ ] **Phase 7 site: credit sources.** Wherever a team-news fact appears, link its source: `credit_name` /
+  `credit_url` from `config/news_sources.yaml` (Sports Mole, ESPN), FPL for FPL rows. Never show article text.
+- [ ] **ESPN injuries schema unverified:** the endpoint returned empty lists on 2026-11-19 and 2026-11-27. The
+  parser follows ESPN's other-sport injuries feeds; check it against the first non-empty response.
+- [ ] **Phase 7 site:** current value bets = latest prediction's picks minus those held
+  (`pricing.news_hold.current_bets`); show `news_holds` with the injury/lineup behind each; show injuries only
+  where `applied` is true. Per-pick explanations are in `reports/weekly/<date>.md` (not in the DB yet; decide
+  whether the site needs them stored).
+- [x] **Legacy FPL rows:** the 95 pre-Phase-5 FPL rows were backfilled to `applied = 1` (owner decision
+  2026-11-27: they come straight from the official FPL API, not the LLM). `source` stays NULL on them (readers
+  treat NULL + the FPL URL as FPL). Backup: `data/backups/odds-before-applied-backfill-2026-11-27.db`.
+- [ ] **free-tier-guard F4 (pre-existing):** `ODDS_API_KEY` / `FOOTBALL_DATA_ORG_KEY` are plain `str` in
+  `Settings`, so `repr(get_settings())` would show them; make them `SecretStr` like the Anthropic key.
+- [ ] **GitHub Actions minutes (free-tier-guard W1):** still applies to the Phase 6 cron.
+- [ ] `reports/qa/last_failures.json` is run state; on a GitHub runner, commit it or persist it with the DB.
 
 ## Due in Phase 6 (automation / Supabase)
 - [ ] **Cron for the live jobs**, e.g. every 30 min: `fixtures` (cached 30 min) -> `odds_api --mode auto` ->

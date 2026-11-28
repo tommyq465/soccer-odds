@@ -21,6 +21,12 @@ Pricing rules are frozen (docs/TODO.md, 2026-11-16) and come from config/pricing
   else no pick for that outcome ('no_fresh_sharp'). With that sharp price:
   p_final_dec = w * p_model + (1 - w) * p_sharp_dec, EV = p_final_dec * price - 1, 'bet' when
   EV >= min_ev and |p_final_dec - p_sharp_dec| <= max_gap, stake = quarter Kelly capped at 2%.
+- News holds (exception 2, user decision 2026-11-19, pricing/news_hold.py): a 'bet' outcome
+  whose deciding sharp price is older than a key-player news event for its match (status change
+  or omission from a confirmed lineup) becomes 'news_hold' instead: no pick, and a news_holds
+  row records why. It stands again once a newer sharp price judges it. Holds only remove bets.
+- MIN_EV comes from config/pricing.yaml (user decision 2026-11-19); a different MIN_EV in .env
+  is ignored with a warning.
 - Appended to predictions (append-only) with model_version and created_at; each 'bet' outcome
   becomes a pick. A match whose latest prediction has the same model_version, probabilities
   (p_model to 4 dp, p_sharp to 6 dp) and sharp snapshot time is skipped, so re-running is
@@ -38,7 +44,7 @@ import numpy as np
 import pandas as pd
 from sqlalchemy import select
 
-from oddsmaker.config import LEAGUES
+from oddsmaker.config import LEAGUES, get_settings
 from oddsmaker.db.append_only import insert_predictions
 from oddsmaker.db.models import Match, Pick, Prediction
 from oddsmaker.features.live import (
@@ -49,6 +55,7 @@ from oddsmaker.features.live import (
     sharp_probabilities,
 )
 from oddsmaker.ingest.odds_api import load_bookmakers
+from oddsmaker.pricing import news_hold
 from oddsmaker.pricing.odds import decimal_to_american, fair_american, format_american
 from oddsmaker.pricing.params import load_pricing_params
 from oddsmaker.pricing.value import (
@@ -88,41 +95,52 @@ NO_FRESH_SHARP = "no_fresh_sharp"
 
 def price_matches(model: dict[int, tuple], sharp: pd.DataFrame, prices: pd.DataFrame, params,
                   snaps: pd.DataFrame | None = None,
-                  order: tuple[tuple[str, str], ...] = sharp_order("pinnacle")) -> pd.DataFrame:
+                  order: tuple[tuple[str, str], ...] = sharp_order("pinnacle"),
+                  events: dict[int, list] | None = None) -> pd.DataFrame:
     """One row per priced match: display probabilities (latest sharp), best prices, and per
-    outcome the decision EV, flag, stake and the sharp source that judged the price."""
+    outcome the decision EV, flag, stake and the sharp source that judged the price.
+
+    ``events``: key-player news per match (pricing.news_hold.news_events). A 'bet' whose deciding
+    sharp price predates one of them is flagged 'news_hold'; ``held_<o>`` lists the events."""
     if sharp.empty:
         return pd.DataFrame()
     f = sharp[sharp["match_id"].isin(model.keys())].merge(prices, on="match_id", how="left")
     if f.empty:
         return f
     snaps = snaps if snaps is not None else pd.DataFrame()
+    events = events or {}
     p_model = np.array([model[m] for m in f["match_id"]])
     p_sharp = f[["ps_h", "ps_d", "ps_a"]].to_numpy()
     p_final = blend_probs(p_model, p_sharp, params.w)
     for i, o in enumerate("hda"):
         f[f"pm_{o}"], f[f"pf_{o}"] = p_model[:, i], p_final[:, i]
     for i, o in enumerate("hda"):
-        evs, flags, stakes, srcs, dtaken, dps = [], [], [], [], [], []
+        evs, flags, stakes, srcs, dtaken, dps, held = [], [], [], [], [], [], []
         for j, r in enumerate(f.to_dict("records")):
             price = r.get(f"price_{o}")
             if price is None or pd.isna(price):
                 evs.append(np.nan), flags.append("no_price"), stakes.append(0.0)
-                srcs.append(None), dtaken.append(None), dps.append(np.nan)
+                srcs.append(None), dtaken.append(None), dps.append(np.nan), held.append([])
                 continue
             ds = decision_sharp(snaps, r["match_id"], r.get(f"taken_{o}"), params.devig, order)
             if ds is None:
                 evs.append(np.nan), flags.append(NO_FRESH_SHARP), stakes.append(0.0)
-                srcs.append(None), dtaken.append(None), dps.append(np.nan)
+                srcs.append(None), dtaken.append(None), dps.append(np.nan), held.append([])
                 continue
             pf = blend_probs(p_model[j], np.array(ds.probs), params.w)[i]
             ev = expected_value(pf, price)
             evs.append(ev)
-            flags.append(classify_value(ev, pf, ds.probs[i], params.min_ev, params.max_gap))
+            flag = classify_value(ev, pf, ds.probs[i], params.min_ev, params.max_gap)
+            hit = news_hold.events_after(events.get(r["match_id"], []), ds.taken_at)
+            if flag == BET and hit:
+                flag = news_hold.NEWS_HOLD
+            flags.append(flag)
+            held.append(hit if flag == news_hold.NEWS_HOLD else [])
             stakes.append(stake_fraction(pf, price))
             srcs.append(ds.source), dtaken.append(ds.taken_at), dps.append(ds.probs[i])
         f[f"ev_{o}"], f[f"flag_{o}"], f[f"stake_{o}"] = evs, flags, stakes
         f[f"dsrc_{o}"], f[f"dtaken_{o}"], f[f"dps_{o}"] = srcs, dtaken, dps
+        f[f"held_{o}"] = held
     return f
 
 
@@ -192,6 +210,10 @@ def run(days: int = 10, leagues: list[str] | None = None, dry_run: bool = False,
     now = now or datetime.now(UTC)
     cutoff = pd.Timestamp(now)
     params = load_pricing_params()
+    env_min_ev = get_settings().min_ev
+    if abs(env_min_ev - params.min_ev) > 1e-12:
+        log.warning("MIN_EV in .env (%s) differs from config/pricing.yaml (%s); using the "
+                    "fitted, frozen pricing.yaml value", env_min_ev, params.min_ev)
     bookmakers = load_bookmakers()
     engine = engine or get_engine()
     create_all(engine)
@@ -215,7 +237,10 @@ def run(days: int = 10, leagues: list[str] | None = None, dry_run: bool = False,
     snaps = load_live_snapshots(engine, list(model), cutoff)
     sharp = sharp_probabilities(snaps, params.devig, sharp_order(bookmakers.sharp))
     prices = best_prices(snaps, bookmakers.books)
-    priced = price_matches(model, sharp, prices, params, snaps, sharp_order(bookmakers.sharp))
+    with session_scope(engine) as s:
+        events = news_hold.news_events(s, list(model), now)
+    priced = price_matches(model, sharp, prices, params, snaps, sharp_order(bookmakers.sharp),
+                           events)
     stats["priced"] = len(priced)
     stats["no_sharp_price"] = len(model) - len(priced)
     if len(priced):
@@ -225,11 +250,18 @@ def run(days: int = 10, leagues: list[str] | None = None, dry_run: bool = False,
         matches = {m.id: m for m in s.scalars(select(Match).where(Match.id.in_(list(model))))}
         if len(priced):
             print(format_table(priced, matches))
-        new_preds, pick_rows = [], []
+        new_preds, pick_rows, hold_rows = [], [], []
         for r in priced.to_dict("records"):
             prev = latest_prediction(s, r["match_id"])
+            held = {out: r[f"held_{o}"] for o, out in zip("hda", OUTCOMES, strict=True)
+                    if r[f"flag_{o}"] == news_hold.NEWS_HOLD}
+            held_sharp = {out: (r[f"dsrc_{o}"], r[f"dtaken_{o}"])
+                          for o, out in zip("hda", OUTCOMES, strict=True)}
+            stats["outcomes_news_hold"] += len(held)
             if same_prediction(prev, version, r, prev_pick_outcomes(s, prev)):
                 stats["unchanged"] += 1
+                if held:
+                    hold_rows.append((prev, r["match_id"], held, held_sharp))
                 continue
             pred = Prediction(
                 match_id=r["match_id"], created_at=now, model_version=version,
@@ -239,6 +271,8 @@ def run(days: int = 10, leagues: list[str] | None = None, dry_run: bool = False,
                 sharp_source=r["sharp_source"],
                 sharp_taken_at=pd.Timestamp(r["sharp_taken_at"]).to_pydatetime())
             new_preds.append(pred)
+            if held:
+                hold_rows.append((pred, r["match_id"], held, held_sharp))
             for o, out in zip("hda", OUTCOMES, strict=True):
                 if r[f"flag_{o}"] == BET:
                     pick_rows.append(dict(
@@ -256,6 +290,11 @@ def run(days: int = 10, leagues: list[str] | None = None, dry_run: bool = False,
         if not dry_run:
             insert_predictions(s, new_preds)
             s.add_all([Pick(prediction_id=k.pop("pred").id, **k) for k in pick_rows])
+            s.flush()
+            for pred, mid, held, held_sharp in hold_rows:
+                stats["holds_stored"] += news_hold.record_holds(s, pred.id, mid, held,
+                                                                held_sharp, now)
+            stats["holds_released"] = news_hold.release_holds(s, now, bookmakers.sharp)
     print(f"{'[dry-run] ' if dry_run else ''}price_upcoming ({version}, w={params.w}, "
           f"min_ev={params.min_ev}): {dict(stats)}")
     return dict(stats)

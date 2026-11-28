@@ -132,7 +132,10 @@ first week.
 1. **Make the repository public.** Standard GitHub-hosted runners are free in public repositories, so the
    whole schedule costs 0 minutes. No secrets are in the code (they are Actions secrets and `.env`, which
    is gitignored); fork pull requests can't read secrets; workflow logs become public (they print no
-   secrets, which GitHub also masks). Caveat: GitHub disables scheduled workflows in a public repo after
+   secrets, which GitHub also masks; the setup action also masks the database host and user, which a
+   connection error would print on their own). Pre-publication scan (2026-11-28): no real key, database
+   URL, password or personal email in any commit; test fixtures (Sports Mole-style page, FPL, football-data
+   rows) are synthetic. Caveat: GitHub disables scheduled workflows in a public repo after
    60 days without repository activity. The weekly report commit counts as activity.
 2. **Trim weekday tick hours** to `7,37 15-20 * * 1-5` plus the full range on weekends. Saves ~270
    minutes, but misses the rare weekday daytime kickoffs (Boxing Day, Easter Monday: about 7 a season).

@@ -10,6 +10,20 @@ inputs:
 runs:
   using: composite
   steps:
+    # GitHub masks a secret only as a whole string. A connection error prints the database host and
+    # user on their own (never the password), so mask those parts too: logs are public if the
+    # repository is.
+    - name: Mask parts of the database URL
+      shell: bash
+      run: |
+        url="${DATABASE_URL:-}"
+        case "$url" in *://*@*) ;; *) exit 0 ;; esac
+        rest="${url#*://}"; creds="${rest%%@*}"; hostpart="${rest#*@}"
+        user="${creds%%:*}"; host="${hostpart%%[:/?]*}"
+        for part in "$user" "$host" "${host%%.*}" "${user#*.}"; do
+          [ "${#part}" -ge 6 ] && [ "$part" != postgres ] && echo "::add-mask::$part"
+        done
+        exit 0
     # Config, reports and data paths resolve from the checkout (oddsmaker.config.find_project_root);
     # say so explicitly, so nothing depends on where pip put the package.
     - name: Point the project root at the checkout

@@ -7,7 +7,7 @@ calls. Database reads are cached for 5 minutes (`webui.CACHE_TTL`).
 | Page | Shows |
 |---|---|
 | Value bets | current, unheld value bets: match, pick, fair odds, best Indiana price and book, edge, quarter-Kelly stake, age of the deciding sharp price |
-| Matches | league tabs, American/decimal toggle; per match fair odds / best price (book) / edge with a green tag at or above MIN_EV and a "held" tag; details: every book's price, line movement, injuries as of kickoff (shown records only, credited), news holds, review-agent sentence |
+| Matches | league tabs, American/decimal toggle; per match fair odds / best price (book) / edge with a white "value" badge (bold black text) at or above MIN_EV and an outlined grey "held" badge; details: every book's price, line movement, injuries as of kickoff (shown records only, credited), news holds, review-agent sentence |
 | Track record | picks made since the 2026-11-16 freeze (each match + outcome once): ROI flat and quarter-Kelly, average CLV with coverage, beat-the-close rate, calibration of picks and of all fair odds |
 | How it works | fair odds, Shin devig, edge, CLV, why w = 0, the three AI agents |
 
@@ -114,6 +114,12 @@ it (about 30 s). The site's database URL is only in Streamlit's secret store and
 gitignored `secrets.toml`; never in `.env`, the repo or GitHub Actions.
 
 ## Design notes
+
+- Black, grey and white dark theme (`.streamlit/config.toml`): page #0E0E0E, sidebar and panels #262626,
+  text #FFFFFF, primary #D4D4D4. Nothing depends on color: a value tag is a white badge with bold black text,
+  a held tag an outlined grey badge (`webui.badge`). The line-movement chart draws the best price as a thick
+  white line, our fair odds dashed, and each other book as a grey shade plus a dash pattern. The footer is
+  full-contrast HTML, not a faded caption.
 
 - Read-only twice over: the role has only SELECT (and read-only transactions by default), and the
   engine opens every transaction READ ONLY (`postgresql_readonly`).

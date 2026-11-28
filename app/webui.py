@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import os
 from datetime import UTC, datetime
 
@@ -13,6 +14,23 @@ import webdata
 from oddsmaker.config import LEAGUES, normalize_database_url
 from oddsmaker.pricing.odds import decimal_to_american, format_american
 from oddsmaker.pricing.params import load_pricing_params
+
+# Black, grey and white palette (theme in .streamlit/config.toml). Tags must read without color:
+# a value tag is a filled white badge in bold black, a held tag an outlined grey badge.
+_BADGE = ("display:inline-block;border-radius:0.5rem;padding:0 0.45rem;font-size:0.85em;"
+          "line-height:1.5;white-space:nowrap;")
+BADGE_STYLES = {
+    "value": _BADGE + "background:#FFFFFF;color:#000000;font-weight:700;"
+                      "border:1.5px solid #FFFFFF;",
+    "held": _BADGE + "background:transparent;color:#D4D4D4;font-weight:400;"
+                     "border:1.5px solid #A3A3A3;",
+}
+
+
+def badge(text: str, kind: str) -> str:
+    """Inline HTML badge (render with unsafe_allow_html=True); the text is escaped."""
+    return f'<span style="{BADGE_STYLES[kind]}">{html.escape(text)}</span>'
+
 
 CACHE_TTL = 300  # seconds: database reads are cached for 5 minutes
 # For a local preview without a secrets file (e.g. the local SQLite copy). Never a credential
@@ -125,7 +143,11 @@ def odds_format_toggle(key: str = "odds_fmt") -> str:
 
 def footer() -> None:
     st.divider()
-    st.caption("21+ · Gambling problem? Call 1-800-GAMBLER · For information only, not betting "
-               "advice.")
-    st.caption("Football data provided by the "
-               "[Football-Data.org API](https://www.football-data.org/).")
+    # Not st.caption (60% opacity): the responsible-gambling line stays at full contrast,
+    # #BDBDBD on #0E0E0E is 10.3:1, and the underlined link is white.
+    st.markdown(
+        '<div style="color:#BDBDBD;font-size:0.875rem;line-height:1.6">'
+        "21+ · Gambling problem? Call 1-800-GAMBLER · For information only, not betting advice."
+        "<br>Football data provided by the "
+        '<a href="https://www.football-data.org/" style="color:#FFFFFF;text-decoration:underline">'
+        "Football-Data.org API</a>.</div>", unsafe_allow_html=True)

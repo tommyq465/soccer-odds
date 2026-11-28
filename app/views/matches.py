@@ -1,5 +1,7 @@
 """Matches: one card per upcoming match, by league."""
 
+import html
+
 import altair as alt
 import pandas as pd
 import streamlit as st
@@ -12,10 +14,21 @@ board = webui.board()
 min_ev = webui.min_ev()
 credits = webui.credits()
 fmt = webui.odds_format_toggle()
-st.caption(f"Our fair odds | the best price at a legal Indiana sportsbook (book) | edge. "
-           f":green-badge[≥ {min_ev:.0%}] marks an edge at or above our {min_ev:.0%} minimum; "
-           "it is a value bet only if the sharp price behind it is fresh (within 2 hours of "
-           "the book price). :orange-badge[held] marks a bet on news hold.")
+# st.markdown, not st.caption: a caption fades everything in it, including the white badge
+st.markdown(f"Our fair odds | the best price at a legal Indiana sportsbook (book) | edge. "
+            f"{webui.badge(f'≥ {min_ev:.0%}', 'value')} marks an edge at or above our "
+            f"{min_ev:.0%} minimum; it is a value bet only if the sharp price behind it is fresh "
+            "(within 2 hours of the book price). "
+            f"{webui.badge('held', 'held')} marks a bet on news hold.", unsafe_allow_html=True)
+
+# Line-movement chart without color: the best price is a thick white line, our fair odds a
+# dashed light-grey line, and each other book a grey shade plus a dash pattern (dash varies
+# fastest, so 12 books get distinct pairs).
+BEST_STYLE = ("#FFFFFF", [1, 0], 3.0)
+FAIR_STYLE = ("#D4D4D4", [4, 3], 2.0)
+BOOK_GREYS = ["#B0B0B0", "#8C8C8C", "#6E6E6E"]  # 8.9, 5.7 and 3.8:1 on the #0E0E0E background
+BOOK_DASHES = [[1, 0], [8, 4], [2, 3], [10, 3, 2, 3]]
+FAIR = "Our fair odds"
 
 TRIGGER = {"status_change": "availability changed", "lineup_omission": "left out of the XI"}
 STATUS = {"out": "out", "doubtful": "doubtful"}
@@ -28,10 +41,11 @@ def card_table(rows: list[webdata.OutcomeRow]) -> str:
                 if r.best else "no Indiana price yet")
         tags = []
         if r.value_tag:
-            tags.append(f":green-badge[{'value bet' if r.is_pick else f'≥ {min_ev:.0%}'}]")
+            tags.append(webui.badge("value bet" if r.is_pick else f"≥ {min_ev:.0%}", "value"))
         if r.held:
-            tags.append(":orange-badge[held]")
-        lines.append(f"| {r.label} | {webui.odds(1 / r.p_fair, fmt)} | {best} | "
+            tags.append(webui.badge("held", "held"))
+        lines.append(f"| {html.escape(r.label)} | {webui.odds(1 / r.p_fair, fmt)} | "
+                     f"{html.escape(best)} | "
                      f"{webui.pct(r.edge)} | {' '.join(tags)} |")
     return "\n".join(lines)
 
@@ -41,12 +55,32 @@ def movement_chart(match_id: int, outcome: str) -> None:
     if h.empty:
         st.caption("No price history yet.")
         return
-    chart = alt.Chart(h).mark_line(point=True, interpolate="step-after").encode(
+    best = webdata.best_prices(board, match_id).get(outcome)
+    best_name = webdata.book_name(best[1]) if best else None
+    if best_name:
+        h = h.assign(line=h["line"].replace(best_name, f"{best_name} (best price)"))
+        best_name = f"{best_name} (best price)"
+    books = sorted(n for n in h["line"].unique() if n not in (FAIR, best_name))
+    styles = {n: (BOOK_GREYS[i % len(BOOK_GREYS)], BOOK_DASHES[i % len(BOOK_DASHES)], 1.5)
+              for i, n in enumerate(books)}
+    if FAIR in set(h["line"]):
+        styles = {FAIR: FAIR_STYLE, **styles}
+    if best_name:
+        styles = {best_name: BEST_STYLE, **styles}
+    domain = list(styles)
+    # line samples (not dots) in the legend, so the dash pattern and width show there too
+    legend = alt.Legend(title=None, symbolType="stroke", symbolSize=500)
+    chart = alt.Chart(h).mark_line(
+        point=alt.OverlayMarkDef(size=18, filled=True), interpolate="step-after").encode(
         x=alt.X("taken_at:T", title=None),
         y=alt.Y("decimal:Q", title="decimal odds", scale=alt.Scale(zero=False)),
-        color=alt.Color("line:N", title=None),
-        strokeDash=alt.condition(alt.datum.line == "Our fair odds", alt.value([4, 3]),
-                                 alt.value([1, 0])),
+        color=alt.Color("line:N", legend=legend, sort=domain,
+                        scale=alt.Scale(domain=domain, range=[s[0] for s in styles.values()])),
+        strokeDash=alt.StrokeDash("line:N", legend=legend, sort=domain, scale=alt.Scale(
+            domain=domain, range=[s[1] for s in styles.values()])),
+        # same field and legend in all three channels, so Vega-Lite merges them into one
+        strokeWidth=alt.StrokeWidth("line:N", legend=legend, sort=domain, scale=alt.Scale(
+            domain=domain, range=[s[2] for s in styles.values()])),
         tooltip=[alt.Tooltip("line:N", title="line"),
                  alt.Tooltip("taken_at:T", title="taken", format="%a %d %b %H:%M"),
                  alt.Tooltip("decimal:Q", title="decimal", format=".2f")],
@@ -138,7 +172,7 @@ def card(m: pd.Series) -> None:
         st.caption(f"{webui.kickoff(m['kickoff_utc'])} · fair odds from "
                    f"{webui.sharp_label(pred['sharp_source'])} as of "
                    f"{webui.age(pred['sharp_taken_at'], board.now)}")
-        st.markdown(card_table(rows))
+        st.markdown(card_table(rows), unsafe_allow_html=True)
         with st.expander("Details: all books, line movement, injuries"):
             details(m)
 

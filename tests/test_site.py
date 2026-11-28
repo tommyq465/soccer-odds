@@ -255,8 +255,8 @@ def test_every_page_renders_with_footer(tmp_path, monkeypatch):
                  "views/how_it_works.py"):
         at.switch_page(page).run()
         assert not at.exception, (page, at.exception)
-        captions = " ".join(c.value for c in at.caption)
-        assert "1-800-GAMBLER" in captions and "21+" in captions
-        assert "For information only, not betting advice" in captions
-        assert ("Football data provided by the [Football-Data.org API]"
-                "(https://www.football-data.org/).") in captions
+        footer = " ".join(m.value for m in at.markdown)  # full-contrast HTML footer
+        assert "1-800-GAMBLER" in footer and "21+" in footer
+        assert "For information only, not betting advice" in footer
+        assert ('Football data provided by the <a href="https://www.football-data.org/"'
+                in footer and "Football-Data.org API</a>" in footer)

@@ -36,9 +36,11 @@ st.caption(f"Samples: ROI over {tr.settled} settled picks; CLV over {tr.clv_n} o
 
 
 def calibration_chart(cal: pd.DataFrame) -> None:
+    # Black/grey/white theme: a light-grey dashed diagonal under white dots
     diag = alt.Chart(pd.DataFrame({"x": [0, 1], "y": [0, 1]})).mark_line(
-        strokeDash=[4, 3], color="gray").encode(x="x:Q", y="y:Q")
-    pts = alt.Chart(cal).mark_circle(opacity=0.8).encode(
+        strokeDash=[6, 4], strokeWidth=1.5, color="#A3A3A3").encode(x="x:Q", y="y:Q")
+    pts = alt.Chart(cal).mark_circle(opacity=0.85, color="#FFFFFF", stroke="#0E0E0E",
+                                     strokeWidth=1).encode(
         x=alt.X("predicted:Q", title="our fair probability", scale=alt.Scale(domain=[0, 1]),
                 axis=alt.Axis(format="%")),
         y=alt.Y("observed:Q", title="how often it happened", scale=alt.Scale(domain=[0, 1]),

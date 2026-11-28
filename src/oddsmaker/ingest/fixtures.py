@@ -83,9 +83,10 @@ def parse_utc(s: str) -> datetime:
 def fdorg_client() -> ApiClient:
     key = get_settings().football_data_org_key
     if not key:
-        raise SystemExit("FOOTBALL_DATA_ORG_KEY is not set in .env")
+        raise SystemExit("FOOTBALL_DATA_ORG_KEY is not set (.env or Actions secret)")
     return ApiClient(FDORG_BASE, FDORG_SOURCE, interval=FDORG_INTERVAL_S,
-                     headers={"X-Auth-Token": key}, rate_limit=RateLimitHeaders())
+                     headers={"X-Auth-Token": key.get_secret_value()},
+                     rate_limit=RateLimitHeaders())
 
 
 def espn_client() -> ApiClient:

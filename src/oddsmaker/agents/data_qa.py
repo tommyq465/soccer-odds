@@ -15,7 +15,8 @@ Run: python -m oddsmaker.jobs.validate --qa      (the agent runs only when a che
   alias is logged in the report and appended to reports/qa/applied_aliases.jsonl. Everything
   else waits for the owner as a ready-to-paste proposal in the report.
 - Unchanged failures (same checks, counts and rows as the last report) do not call the LLM
-  again; the last report still stands (signature in reports/qa/last_failures.json).
+  again; the last report still stands (signature in the job_state table when run from
+  validate, so a fresh GitHub runner remembers it; reports/qa/last_failures.json otherwise).
 - The agent never writes to the database. The aliases reach `team_aliases` on the next ingest
   (every ingest syncs config/teams.yaml).
 """
@@ -267,16 +268,20 @@ def failure_signature(results) -> str:
 
 def run(results, llm: LLM | None = None, now: datetime | None = None,
         teams_path: Path = TEAMS_YAML, qa_dir: Path = QA_DIR,
-        auto_apply: bool = True, force: bool = False) -> Path | None:
+        auto_apply: bool = True, force: bool = False, state=None) -> Path | None:
     """Run only when a check failed. Returns the report path (None if nothing was written)."""
     if not any(c.status == "FAIL" for c in results):
         print("data-QA: no failed checks; nothing to do")
         return None
     now = now or datetime.now(UTC)
-    sig_path = qa_dir / "last_failures.json"
+    if state is None:
+        from oddsmaker.db.state import FileState
+
+        state = FileState(qa_dir)
+    sig_key = "last_failures"
     sig = failure_signature(results)
-    if not force and sig_path.exists():
-        last = json.loads(sig_path.read_text(encoding="utf-8"))
+    last = state.get(sig_key)
+    if not force and last:
         if last.get("signature") == sig:
             print(f"data-QA: same failures as the {last.get('report')} report; not re-run "
                   "(use --force to re-run)")
@@ -285,7 +290,11 @@ def run(results, llm: LLM | None = None, now: datetime | None = None,
     prompt, payload = build_prompt(results, teams)
     llm = llm or get_llm()
     out, error, applied = None, None, []
+    if not llm.ensure_budget(len(prompt) // 3 + 8000):
+        error = "daily LLM token budget too low on every model"
     try:
+        if error:
+            raise LLMError(error)
         out = llm.ask(AGENT, SYSTEM, prompt, QAOutput,
                       check=lambda o: check_output(o, payload, teams)).value
     except LLMError as exc:
@@ -297,8 +306,7 @@ def run(results, llm: LLM | None = None, now: datetime | None = None,
     path.write_text(render_report(now, results, out, applied, error, llm.total_cost(),
                                   llm.model), encoding="utf-8")
     if out is not None:  # a failed agent run is retried next time
-        sig_path.write_text(json.dumps({"signature": sig, "report": path.name}),
-                            encoding="utf-8")
+        state.set(sig_key, {"signature": sig, "report": path.name}, now)
     print(f"data-QA: report written to {path} ({len(applied)} alias(es) auto-applied)")
     return path
 

@@ -1,6 +1,9 @@
-"""Team-news agent: injury / availability records for matches in the next 48 hours.
+"""Team-news agent: injury / availability records for matches in the next 36 hours.
 
-Run: python -m oddsmaker.agents.team_news [--hours 48] [--leagues EPL ..] [--dry-run]
+Run: python -m oddsmaker.agents.team_news [--hours 36] [--leagues EPL ..] [--dry-run]
+
+Scheduled once a day (Phase 6, .github/workflows/daily.yml), so each match is read a day or two
+before kickoff; a preview whose section has not changed since it was read is not sent again.
 
 Structured feeds are converted by code; the LLM reads only preview text (owner decision
 2026-11-28):
@@ -11,14 +14,16 @@ Structured feeds are converted by code; the LLM reads only preview text (owner d
   robots.txt, >= 3 s spacing, cached, at most once a day) and trimmed to their team-news section
   (the "Team News" heading up to "We say:"). Only that section goes to the LLM.
 
-For each match whose preview section changed since the last successful extraction (hash in
-data/cache/team_news/), the LLM returns one record per player: player, team, status
-(out/doubtful/available), reason, expected return, importance (key/rotation/fringe), source URL
-and a short quote copied from the section. Code then:
+For each match whose preview section changed since the last successful extraction (hash in the
+job_state table, so a fresh GitHub runner remembers it), the LLM returns one record per
+player: player, team, status (out/doubtful/available), reason, expected return, importance
+(key/rotation/fringe), source URL and a short quote copied from the section. Code then:
 1. rejects records whose team is not one of the two teams, whose source URL was not given, whose
    player is not named in the section, or whose player is not in that team's current squad
    (ingest/squads.py: FPL for the EPL, ESPN rosters for the other leagues; skipped when a squad
-   is unknown). These go back as feedback; after the last attempt only valid records are kept;
+   is unknown; a player missing from the cached squad triggers one refetch of that squad
+   before the record is dropped). These go back as feedback; after the last attempt only
+   valid records are kept;
 2. runs the evidence check instead of trusting a self-reported confidence: applied (may be shown
    as fact) only if the quote names the player and matches the section text at >= 90%
    similarity after normalisation (case, whitespace, quote/dash styles, accents). A failed
@@ -29,6 +34,12 @@ and a short quote copied from the section. Code then:
    team-news record) in `injuries` with source='team_news', committing after each match;
 4. refreshes news holds (pricing/news_hold.py).
 
+Token budget (Groq free plan): before each match the LLM wrapper checks the model's tokens left
+today (llm_usage table, last 24 h); when the primary model is low it switches to the fallback
+model (GROQ_FALLBACK_MODEL, its own quota); when both are low the remaining matches are
+deferred to the next run (nearest kickoffs are read first). A reserve is kept for the review
+and data-QA agents.
+
 Never used for backtests: LLM output exists only for live matches.
 """
 
@@ -37,7 +48,6 @@ from __future__ import annotations
 import argparse
 import difflib
 import hashlib
-import json
 import logging
 import re
 import unicodedata
@@ -69,7 +79,12 @@ log = logging.getLogger(__name__)
 AGENT = "team_news"
 ESPN_SOURCE = "espn"
 NEWS_SOURCES_YAML = REPO_ROOT / "config" / "news_sources.yaml"
-STATE_DIR = CACHE_DIR / "team_news"
+STATE_DIR = CACHE_DIR / "team_news"  # file state for local runs; production uses job_state
+STATE_PREFIX = "team_news:"
+# Tokens a match may need: prompt (~chars/3) plus room for the reply and a retry; and a reserve
+# left for the other agents (review, data-QA) on the same daily quota.
+REPLY_TOKENS_ESTIMATE = 4000
+AGENT_RESERVE_TOKENS = 15_000
 MAX_PAGE_CHARS = 40_000  # per page sent to the LLM; longer pages are cut to team mentions
 REASON_MAX = 80  # chars; a short fact such as "hamstring injury", never a quoted passage
 RETURN_MAX = 40  # chars; e.g. "early December"
@@ -174,6 +189,17 @@ class MatchBundle:
     espn_rows: list[dict] = field(default_factory=list)  # converted by code, never to the LLM
     # team_id -> current squad names (ingest/squads.py), or None when unknown (check skipped)
     squads: dict[str, list[str] | None] = field(default_factory=dict)
+    refresh: object = None  # team_id -> refetched squad (Squads.refresh), or None
+    refreshed: set = field(default_factory=set)
+
+    def refreshed_squad(self, team_id: str) -> list[str] | None:
+        """Refetch a team's squad once (a cached squad can miss a new signing)."""
+        if team_id not in self.refreshed and callable(self.refresh):
+            self.refreshed.add(team_id)
+            new = self.refresh(team_id)
+            if new:
+                self.squads[team_id] = new
+        return self.squads.get(team_id)
 
     def team_ids(self) -> dict[str, str]:
         """Normalised team name or id -> team id."""
@@ -427,6 +453,8 @@ def gather(session: Session, now: datetime, hours: float, leagues: list[str],
         b.lineup_context = lineup_context(session, m, names)
         if squads is not None and b.citable:
             b.squads = {t: squads.players(m.league, t) for t in (m.home_id, m.away_id)}
+            if hasattr(squads, "refresh"):
+                b.refresh = lambda t, lg=m.league: squads.refresh(lg, t)
         bundles.append(b)
     return bundles
 
@@ -514,6 +542,9 @@ def squad_problems(rec: PlayerRecord, bundle: MatchBundle) -> list[str]:
     ids = bundle.team_ids()
     team_id = ids[normalize_name(rec.team)]
     squad = bundle.squads.get(team_id)
+    if squad is None or in_squad(rec.player, squad):
+        return []
+    squad = bundle.refreshed_squad(team_id)  # not there: refetch once before dropping
     if squad is None or in_squad(rec.player, squad):
         return []
     m = bundle.match
@@ -606,27 +637,26 @@ def store_espn(session: Session, bundle: MatchBundle, url: str, now: datetime,
     return stats
 
 
-def _state_path(match_id: int, state_dir: Path) -> Path:
-    return state_dir / f"match-{match_id}.json"
+def _state_key(match_id: int) -> str:
+    return f"{STATE_PREFIX}match-{match_id}"
 
 
-def already_extracted(bundle: MatchBundle, state_dir: Path) -> bool:
-    p = _state_path(bundle.match.id, state_dir)
-    return p.exists() and json.loads(p.read_text(encoding="utf-8")).get("digest") == bundle.digest()
+def already_extracted(bundle: MatchBundle, state) -> bool:
+    last = state.get(_state_key(bundle.match.id)) or {}
+    return last.get("digest") == bundle.digest()
 
 
-def mark_extracted(bundle: MatchBundle, state_dir: Path, now: datetime) -> None:
-    p = _state_path(bundle.match.id, state_dir)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({"digest": bundle.digest(), "at": now.isoformat()}), encoding="utf-8")
+def mark_extracted(bundle: MatchBundle, state, now: datetime) -> None:
+    state.set(_state_key(bundle.match.id), {"digest": bundle.digest(), "at": now.isoformat()},
+              now)
 
 
 # --- job -------------------------------------------------------------------------------------
 
-def run(hours: float = 48, leagues: list[str] | None = None, dry_run: bool = False, engine=None,
+def run(hours: float = 36, leagues: list[str] | None = None, dry_run: bool = False, engine=None,
         now: datetime | None = None, llm: LLM | None = None, fetcher=None,
-        sources: list[NewsSource] | None = None, state_dir: Path = STATE_DIR,
-        espn: EspnInjuries | None = None, squads=None) -> dict:
+        sources: list[NewsSource] | None = None, state_dir: Path | None = None,
+        espn: EspnInjuries | None = None, squads=None, state=None) -> dict:
     import time
 
     from oddsmaker.db.schema import create_all
@@ -638,6 +668,10 @@ def run(hours: float = 48, leagues: list[str] | None = None, dry_run: bool = Fal
     sources = load_news_sources() if sources is None else sources
     engine = engine or get_engine()
     create_all(engine)
+    if state is None:  # job_state in the database, or files when a folder is given (tests)
+        from oddsmaker.db.state import DbState, FileState
+
+        state = FileState(state_dir) if state_dir is not None else DbState(engine)
     stats = Counter(sources=len(sources))
     espn_src = next((x for x in sources if x.kind == "espn_injuries"), None)
     own_fetcher = fetcher is None and any(x.kind in ("page", "index") for x in sources)
@@ -650,7 +684,8 @@ def run(hours: float = 48, leagues: list[str] | None = None, dry_run: bool = Fal
     if own_fetcher:
         from oddsmaker.ingest.pages import PlaywrightFetcher
 
-        fetcher = PlaywrightFetcher().__enter__()
+        # A dry run does not record fetch dates, so it never uses up the day's page load.
+        fetcher = PlaywrightFetcher(state=None if dry_run else state).__enter__()
     llm_seconds: list[float] = []
     try:
         with session_scope(engine) as s:
@@ -672,13 +707,20 @@ def run(hours: float = 48, leagues: list[str] | None = None, dry_run: bool = Fal
                     if not dry_run:
                         s.commit()
                     continue
-                if already_extracted(b, state_dir):
+                if already_extracted(b, state):
                     stats["evidence_unchanged"] += 1
                     continue
                 if dry_run:  # a dry run never spends LLM tokens
                     stats["would_call_llm"] += 1
                     continue
-                llm = llm or get_llm()
+                llm = llm or get_llm(engine=engine)
+                need = len(b.prompt()) // 3 + REPLY_TOKENS_ESTIMATE + AGENT_RESERVE_TOKENS
+                if not llm.ensure_budget(need):
+                    left = len(bundles) - bundles.index(b)
+                    stats["deferred_token_budget"] += left
+                    log.warning("daily LLM token budget low for every model; %d match(es) "
+                                "deferred to the next run", left)
+                    break
                 t0 = time.monotonic()
                 try:
                     res = llm.ask(AGENT, SYSTEM, b.prompt(), TeamNewsOutput,
@@ -706,7 +748,7 @@ def run(hours: float = 48, leagues: list[str] | None = None, dry_run: bool = Fal
                 # Commit each match before marking it done, so a stopped run keeps the
                 # records of every finished match and never skips an unsaved one later.
                 s.commit()
-                mark_extracted(b, state_dir, now)
+                mark_extracted(b, state, now)
             if not dry_run:
                 stats.update(refresh_holds(s, now, load_bookmakers().sharp))
             else:
@@ -725,7 +767,7 @@ def run(hours: float = 48, leagues: list[str] | None = None, dry_run: bool = Fal
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Team-news agent (injuries -> news holds).")
-    parser.add_argument("--hours", type=float, default=48)
+    parser.add_argument("--hours", type=float, default=36)
     parser.add_argument("--leagues", nargs="*", default=list(LEAGUES), choices=list(LEAGUES))
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)

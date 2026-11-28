@@ -1,0 +1,22 @@
+name: Report a failed run
+description: Opens a GitHub issue for a failed scheduled run, or comments on the open one for the same workflow.
+runs:
+  using: composite
+  steps:
+    - name: Open or update an issue
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        TITLE: "Scheduled job failed: ${{ github.workflow }}"
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        body="The **${{ github.workflow }}** run failed at $(date -u '+%Y-%m-%d %H:%M UTC'): $RUN_URL
+
+        Every job is idempotent, so after fixing the cause you can re-run the workflow (Actions tab, Re-run jobs) or wait for the next scheduled run. Close this issue once it passes."
+        number=$(gh issue list --repo "$REPO" --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number // empty')
+        if [ -n "$number" ]; then
+          gh issue comment "$number" --repo "$REPO" --body "Failed again: $RUN_URL"
+        else
+          gh issue create --repo "$REPO" --title "$TITLE" --body "$body"
+        fi

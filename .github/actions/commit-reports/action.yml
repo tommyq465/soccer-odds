@@ -1,0 +1,32 @@
+name: Commit reports
+description: Commits changed report files back to the branch (a runner's disk is thrown away after the run).
+inputs:
+  paths:
+    description: Space-separated paths to commit if they changed
+    required: true
+  message:
+    description: Commit message
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PATHS: ${{ inputs.paths }}
+        MESSAGE: ${{ inputs.message }}
+      run: |
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        for p in $PATHS; do
+          if [ -e "$p" ]; then git add -- "$p"; fi
+        done
+        if git diff --cached --quiet; then
+          echo "no report changes"
+          exit 0
+        fi
+        git commit -m "$MESSAGE"
+        for i in 1 2 3; do
+          git pull --rebase --quiet && git push --quiet && exit 0
+          sleep 5
+        done
+        echo "::warning::could not push the reports"

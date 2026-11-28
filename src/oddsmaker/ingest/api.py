@@ -3,7 +3,8 @@
 These are documented or public JSON APIs, not HTML pages, so there is no robots.txt step (the hosts
 serve none, or an HTML/403 page; see docs/sources.md). The other etiquette rules still hold:
 descriptive User-Agent, minimum spacing between calls, and a file cache so re-runs inside the
-cache window make no network call.
+cache window make no network call (on the same machine: a GitHub runner starts with an empty
+cache, so there the scheduled cadence, not the cache, bounds the calls; see docs/schedule.md).
 
 Secrets: query parameters named in ``secret_params`` never reach logs, exceptions or cache file
 names. Request headers (where football-data.org's token lives) are never logged, never part of a

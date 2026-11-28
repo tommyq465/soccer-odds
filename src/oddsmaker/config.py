@@ -12,7 +12,9 @@ from dotenv import load_dotenv
 from pydantic import BaseModel, SecretStr
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DATA_DIR = REPO_ROOT / "data"
+# ODDSMAKER_DATA_DIR overrides the data folder (cache, local SQLite) when the package runs
+# outside a source checkout; production uses DATABASE_URL for the database itself.
+DATA_DIR = Path(os.environ.get("ODDSMAKER_DATA_DIR") or REPO_ROOT / "data")
 DEFAULT_DATABASE_URL = f"sqlite:///{(DATA_DIR / 'odds.db').as_posix()}"
 
 
@@ -43,8 +45,9 @@ LEAGUES: dict[str, League] = {
 
 
 class Settings(BaseModel):
-    football_data_org_key: str | None = None
-    odds_api_key: str | None = None
+    # SecretStr: repr()/str() print '**********', so keys never land in logs or tracebacks.
+    football_data_org_key: SecretStr | None = None
+    odds_api_key: SecretStr | None = None
     database_url: str = DEFAULT_DATABASE_URL
     llm_provider: str = "anthropic"
     llm_model: str = "claude-haiku-5-5"
@@ -56,20 +59,32 @@ class Settings(BaseModel):
     groq_tpm: int = 8000  # Groq free plan, openai/gpt-oss-120b (checked 2026-11-28)
     groq_rpm: int = 30
     groq_tpd: int = 200_000
-    groq_reasoning_effort: str = "medium"  # gpt-oss: low | medium | high
+    # gpt-oss: low | medium | high. Low by default (Phase 6): fewer reasoning tokens per call.
+    groq_reasoning_effort: str = "low"
+    # Used when the primary model's daily token budget runs low (Groq gives each model its own
+    # daily quota). Empty = no fallback; matches are deferred instead.
+    groq_fallback_model: str = "openai/gpt-oss-20b"
     # Not used for pricing: config/pricing.yaml's fitted min_ev is authoritative (pricing rules
     # frozen 2026-11-16; user decision 2026-11-19). price_upcoming warns when this differs.
     min_ev: float = 0.03
 
 
-def _resolve_sqlite_url(url: str) -> str:
-    """Make relative SQLite paths (sqlite:///data/odds.db) relative to the repo root."""
+def normalize_database_url(url: str) -> str:
+    """Relative SQLite paths (sqlite:///data/odds.db) become relative to the repo root, and a
+    Postgres URL as Supabase prints it (postgresql:// or postgres://) gets the psycopg 3 driver
+    (postgresql+psycopg://). Other URLs are returned unchanged."""
+    url = url.strip()
     prefix = "sqlite:///"
     if url.startswith(prefix):
         path = Path(url[len(prefix):])
         if str(path) != ":memory:" and not path.is_absolute():
             return prefix + (REPO_ROOT / path).as_posix()
+        return url
+    for scheme in ("postgres://", "postgresql://"):
+        if url.startswith(scheme):
+            return "postgresql+psycopg://" + url[len(scheme):]
     return url
+
 
 
 @lru_cache
@@ -77,7 +92,7 @@ def get_settings() -> Settings:
     load_dotenv(REPO_ROOT / ".env")
     env = {k: os.getenv(k.upper()) for k in Settings.model_fields}
     s = Settings(**{k: v for k, v in env.items() if v not in (None, "")})
-    s.database_url = _resolve_sqlite_url(s.database_url)
+    s.database_url = normalize_database_url(s.database_url)
     return s
 
 
@@ -111,3 +126,15 @@ def current_season(today: date | None = None) -> str:
 def seasons_between(first: str = FIRST_SEASON, last: str | None = None) -> list[str]:
     last = last or current_season()
     return [season_code(y) for y in range(season_start_year(first), season_start_year(last) + 1)]
+
+
+def require_production_db() -> None:
+    """On GitHub Actions, refuse to run without a Postgres DATABASE_URL.
+
+    Without the secret, jobs would silently use an empty SQLite file on the runner: no history,
+    no credit dedupe, and nothing saved. Locally this is a no-op.
+    """
+    if os.environ.get("GITHUB_ACTIONS") == "true" and not get_settings().database_url.startswith(
+            "postgresql"):
+        raise SystemExit("DATABASE_URL is not a Postgres URL: add the DATABASE_URL secret "
+                         "(Supabase) to the repository's Actions secrets")

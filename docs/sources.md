@@ -74,7 +74,17 @@ rate-limit headers; confirmed on a live v4 response: `X-Requests-Available-Minut
 The client waits for the reset when one call or fewer is left and backs off on HTTP 429. Verified behaviour:
 `dateTo` is exclusive, and `dateTo - dateFrom` may be at most 10 days (HTTP 400 otherwise). Usage guidance on
 the docs: avoid crawling loops and polling more often than data changes. No terms of use on the documentation
-pages; check https://www.football-data.org/ terms before Phase 6 publishes derived data.
+pages.
+*Terms (checked 2026-11-27):* https://www.football-data.org/terms returns 404; the terms are embedded on
+https://www.football-data.org/client/register ("Last updated: June 1, 2018"). They state no non-commercial
+rule. Clause 7.1 requires the attribution **"Football data provided by the Football-Data.org API"** in the
+app or website (footer, about section or another visible place): the Phase 7 site must show it. Clause 2.3:
+one API key per application (for a website, one domain). Clause 3.3: continually excessive or unfair use can
+lead to cancellation (our daily job makes ~2 calls; the morning-after job ~1). Clause 6.1: developer
+credentials may not be stored in code repositories of open-source projects (ours live only in `.env` and
+GitHub Actions secrets, never in the repo). Clause 9.1: after cancelling, the data may not be referenced on
+the site. Clause 9.2: team logos/photos need the owners' consent (we show none). The free plan includes no
+odds (a paid add-on we do not use).
 
 **ESPN.** Undocumented public API used by ESPN's own site. `scoreboard?dates=YYYYMMDD` takes one date (a range
 returns HTTP 400). Schema surprises are logged and skipped, never fatal. Only used for fixture cross-checks and
@@ -89,16 +99,20 @@ apart, failing gracefully. If ESPN ever publishes rules for this host, or the vo
 
 **Kalshi.** Public market data, no key. Game series found by `tags=Soccer` and exact title
 (see `ingest/kalshi.py`). Kalshi is a CFTC-regulated exchange, not a sportsbook; we read prices only.
-About 6 calls per run (1 discovery call a day + 1 events call per league). Kalshi's published rate limit for
-unauthenticated market data is not yet recorded here: confirm it before Phase 6 schedules the job, and keep
-the schedule at 30 minutes or slower.
+About 6 calls per run (1 discovery call a day + 1 events call per league).
+*Rate limit (checked 2026-11-27, https://docs.kalshi.com/getting_started/rate_limits):* "Unauthenticated public
+requests are subject to separate limits. Authenticate requests where supported and back off on `429`." No
+number is published for unauthenticated calls (the Basic authenticated tier is token-based, about 20
+reads/s). Our use: at most ~6 calls per run, 3 s apart, once a day plus once per kickoff window (Phase 6
+schedule, `docs/schedule.md`): a few hundred calls a month. `ingest/api.py` retries a 429 at most twice
+with a wait. No Kalshi terms page was read for market-data reuse; we show derived probabilities only.
 
 **The Odds API.** Free plan, 500 credits/month; our hard budget is 400 (see CLAUDE.md and `ingest/odds_api.py`).
 Pinnacle confirmed available on 2026-11-19 (all 20 upcoming EPL events had a Pinnacle h2h price). Credits used
 on 2026-11-19: 1 Pinnacle availability check, 5 `/participants` calls (one per league, to map every team name
 exactly instead of guessing), 5 opening pulls = 11 of this month's 400. The /participants calls were one-off
 and made outside the job's guard; no code calls that endpoint. Every call is logged to
-`data/odds_api_usage.jsonl`. Expected use with a 30-min cron (free-tier-guard simulation, 2026-11-19, after the
+the `odds_api_usage` table (Phase 6; `data/odds_api_usage.jsonl` before, imported once). Expected use with a 30-min cron (free-tier-guard simulation, 2026-11-19, after the
 per-league dedupe fix): about 175 credits per 30 days (~22 opening + ~150 pre-close pulls, one per kickoff
 window); ~40 windows/week would be about 200.
 

@@ -778,7 +778,7 @@ def test_finished_matches_are_committed_before_a_later_failure(engine, tmp_path)
     with session_scope(engine) as s:
         assert [r.player for r in s.scalars(select(Injury).where(
             Injury.source == "team_news"))] == ["Martin Odegaard"]
-    assert [f.name for f in tmp_path.glob("match-*.json")] == ["match-1.json"]
+    assert [f.name for f in tmp_path.glob("*match-*.json")] == ["team_news_match-1.json"]
 
 
 # --- squad check (2026-11-28) ------------------------------------------------------------------
@@ -908,7 +908,7 @@ def test_groq_request_shape_and_key_handling(tmp_path):
 
     clock = Clock()
     sess = FakeSession([_ok()])
-    g = GroqProvider("gsk-secret-123", usage_log=tmp_path / "u.jsonl", sleep=clock.sleep,
+    g = GroqProvider("gsk-secret-123", tokens_used=lambda m: 0, sleep=clock.sleep,
                      clock=clock, session=sess)
     reply = g.complete("openai/gpt-oss-120b", "SYS", [{"role": "user", "content": "Q"}],
                        {"type": "object"}, 16000)
@@ -926,7 +926,7 @@ def test_groq_paces_tokens_per_minute_and_handles_429(tmp_path):
 
     clock = Clock()
     sess = FakeSession([_ok(), FakeResp(429, headers={"retry-after": "7"}), _ok()])
-    g = GroqProvider("k", tpm=8000, usage_log=tmp_path / "u.jsonl", sleep=clock.sleep,
+    g = GroqProvider("k", tpm=8000, tokens_used=lambda m: 0, sleep=clock.sleep,
                      clock=clock, session=sess)
     msg = [{"role": "user", "content": "x" * 3000}]
     g.complete("m", "s", msg, {}, 4096)  # 5,000 tokens used
@@ -940,7 +940,7 @@ def test_groq_long_or_unreadable_retry_after_fails_fast(tmp_path, retry_after):
     from oddsmaker.agents.llm import GroqProvider
 
     clock = Clock()
-    g = GroqProvider("k", usage_log=tmp_path / "u.jsonl", sleep=clock.sleep, clock=clock,
+    g = GroqProvider("k", tokens_used=lambda m: 0, sleep=clock.sleep, clock=clock,
                      session=FakeSession([FakeResp(429, headers={"retry-after": retry_after})]))
     with pytest.raises(RuntimeError, match="not waiting"):
         g.complete("m", "s", [{"role": "user", "content": "q"}], {}, 4096)
@@ -950,9 +950,45 @@ def test_groq_long_or_unreadable_retry_after_fails_fast(tmp_path, retry_after):
 def test_groq_refuses_beyond_the_daily_budget(tmp_path):
     from oddsmaker.agents.llm import GroqProvider
 
-    log = tmp_path / "u.jsonl"
-    log.write_text(json.dumps({"at": datetime.now(UTC).isoformat(), "provider": "groq",
-                               "input_tokens": 150_000, "output_tokens": 49_000}) + chr(10))
-    g = GroqProvider("k", tpd=200_000, usage_log=log, session=FakeSession([_ok()]))
+    used = {"openai/gpt-oss-120b": 199_000}
+    g = GroqProvider("k", tpd=200_000, tokens_used=lambda m: used.get(m, 0),
+                     session=FakeSession([_ok()]))
     with pytest.raises(RuntimeError, match="daily token budget"):
-        g.complete("m", "s", [{"role": "user", "content": "x" * 3000}], {}, 4096)
+        g.complete("openai/gpt-oss-120b", "s", [{"role": "user", "content": "x" * 3000}], {},
+                   4096)
+    # each model has its own quota: the 20b model still has room
+    g.complete("openai/gpt-oss-20b", "s", [{"role": "user", "content": "x" * 3000}], {}, 4096)
+
+
+def test_groq_needs_a_usage_reader():
+    from oddsmaker.agents.llm import GroqProvider
+
+    with pytest.raises(ValueError, match="tokens_used"):
+        GroqProvider("k")
+
+
+def test_llm_switches_to_fallback_model_then_defers():
+    from oddsmaker.agents.llm import GroqProvider
+
+    used = {"big": 195_000, "small": 0}
+    g = GroqProvider("k", tokens_used=lambda m: used[m], session=FakeSession([_ok()]))
+    llm = LLM(g, "big", usage_log=None, fallback_model="small")
+    assert llm.ensure_budget(10_000) and llm.model == "small"
+    used["small"] = 195_000
+    assert not llm.ensure_budget(10_000)  # both low: the caller defers
+
+
+def test_llm_usage_goes_to_the_database(tmp_path):
+    from oddsmaker.db.state import llm_tokens_since
+
+    eng = get_engine(f"sqlite:///{(tmp_path / 'u.db').as_posix()}")
+    create_all(eng)
+    from pydantic import BaseModel
+
+    class Out(BaseModel):
+        n: int
+
+    llm = LLM(FakeProvider('{"n": 1}'), "m", usage_log=None, usage_engine=eng)
+    llm.ask("t", "s", "u", Out)
+    since = datetime.now(UTC) - timedelta(hours=1)
+    assert llm_tokens_since(eng, "anthropic", "m", since) == 1200

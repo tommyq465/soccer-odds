@@ -238,8 +238,14 @@ def test_bookmakers_config_rejects_more_than_10_keys(tmp_path):
         odds_api.load_bookmakers(p)
 
 
+def _guard_engine(tmp_path):
+    eng = get_engine(f"sqlite:///{(tmp_path / 'guard.db').as_posix()}")
+    create_all(eng)
+    return eng
+
+
 def _guard(tmp_path, remaining=400, used=100):
-    g = odds_api.CreditGuard(usage_log=tmp_path / "usage.jsonl")
+    g = odds_api.CreditGuard(_guard_engine(tmp_path))
     g.remaining, g.used = remaining, used
     return g
 
@@ -258,23 +264,28 @@ def test_guard_refuses_over_monthly_budget(tmp_path):
 def test_guard_refuses_when_pace_projects_past_budget(tmp_path):
     g = _guard(tmp_path)
     mid_month = datetime(2026, 11, 15, 0, 0, tzinfo=UTC)  # ~47% of November elapsed
-    g.usage_log.write_text("".join(
-        f'{{"ts": "2026-11-0{1 + i % 9}T10:00:00+00:00", "last": 1}}\n' for i in range(190)))
+    from oddsmaker.db.models import OddsApiUsage
+
+    with session_scope(g.engine) as s:
+        s.add_all([OddsApiUsage(ts=datetime(2026, 11, 1 + i % 9, 10, tzinfo=UTC),
+                                endpoint="odds", sport="soccer_epl", status=200, last=1)
+                   for i in range(190)])
     with pytest.raises(odds_api.BudgetRefused, match="projected"):
         g.check(1, mid_month)
 
 
 def test_guard_refuses_when_remaining_unknown(tmp_path):
     with pytest.raises(odds_api.BudgetRefused):
-        odds_api.CreditGuard(usage_log=tmp_path / "u.jsonl").check(1, NOW)
+        odds_api.CreditGuard(_guard_engine(tmp_path)).check(1, NOW)
 
 
 def test_guard_records_headers_to_usage_log(tmp_path):
-    g = odds_api.CreditGuard(usage_log=tmp_path / "usage.jsonl")
+    eng = _guard_engine(tmp_path)
+    g = odds_api.CreditGuard(eng)
     g.record("odds", "soccer_epl", {"X-Requests-Remaining": "480", "x-requests-used": "20",
                                     "x-requests-last": "1"}, 200, NOW)
     assert (g.remaining, g.used) == (480, 20)
-    g2 = odds_api.CreditGuard(usage_log=tmp_path / "usage.jsonl")
+    g2 = odds_api.CreditGuard(eng)  # a fresh runner: the state comes from the database
     g2.load_state()
     assert (g2.remaining, g2.used) == (480, 20)
     assert g2.spent_this_month(NOW) == 1
@@ -336,7 +347,7 @@ def test_unpriced_match_cannot_burn_credits(engine, resolver):
 
 
 def test_last_league_pull_reads_log_and_db(engine, tmp_path):
-    g = odds_api.CreditGuard(usage_log=tmp_path / "u.jsonl")
+    g = odds_api.CreditGuard(engine)
     with session_scope(engine) as s:
         assert odds_api.last_league_pull(s, "EPL", g, "soccer_epl") is None
         g.record("odds", "soccer_epl", {"x-requests-remaining": "400"}, 200, NOW)

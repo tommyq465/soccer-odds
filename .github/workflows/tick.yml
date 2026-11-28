@@ -1,0 +1,51 @@
+# Every 30 min during match hours: exits after the gate unless a kickoff is 45-75 min away
+# (lineups are out ~60 min before), or a window a dropped run missed is still 20-45 min away.
+# Then: lineups, the Odds API pre-close pull (the closing line), Kalshi and price_upcoming. News holds use the team-news records already stored.
+# Kickoffs in the top five leagues fall between 10:00 and 21:15 UTC, so ticks run 09:07-20:37.
+name: tick
+
+on:
+  schedule:
+    - cron: "7,37 9-20 * * *"
+  workflow_dispatch:
+
+concurrency:  # shared with early-odds: two Odds API workflows never decide at the same time
+  group: odds-api
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          full: "false"
+      - name: Gate (kickoff 45-75 min away?)
+        id: gate
+        run: python -m oddsmaker.jobs.gate tick
+      - name: Restore the pip cache
+        if: steps.gate.outputs.go == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
+      - name: Install the project
+        if: steps.gate.outputs.go == 'true'
+        run: pip install --quiet --disable-pip-version-check .
+      - name: Lineups, pre-close odds, Kalshi, pricing
+        if: steps.gate.outputs.go == 'true'
+        env:
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+        run: python -m oddsmaker.jobs.run tick --leagues ${{ steps.gate.outputs.leagues }}
+      - if: failure()
+        uses: ./.github/actions/report-failure

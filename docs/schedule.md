@@ -1,0 +1,118 @@
+# Schedule (Phase 6)
+
+All jobs run on GitHub Actions (`.github/workflows/`) against Supabase Postgres (`DATABASE_URL` secret).
+Times are UTC. Every workflow calls one runner, `python -m oddsmaker.jobs.run <pipeline>`. Every step is
+idempotent, so a failed run can just be re-run. A failed step doesn't stop the later steps; the run then
+exits 1 and the workflow opens a GitHub issue (or comments on the open one for that workflow).
+football-data.co.uk is in no scheduled job (its terms); history refreshes stay manual.
+
+## Jobs
+
+| Workflow | Trigger (UTC) | Steps | Odds API credits / month | Groq tokens / day | Actions minutes / month |
+|---|---|---|---|---|---|
+| `tick` | `7,37 9-20 * * *` (every 30 min, 09:07-20:37) | gate; if a kickoff is 45-75 min away: lineups, Odds API pre-close pull for those leagues, Kalshi, `price_upcoming` (news holds from stored team-news rows) | ~90-155 (1 per league per kickoff window) | 0 | ~930 |
+| `early-odds` | `20 0,6,12,18 * * *` (every 6 h) | gate; if a league has an unpriced kickoff within 72 h and no pull in 24 h: opening pull (covers 5 days), `price_upcoming` | ~30-40 (about 1 per league per round, plus midweek rounds) | 0 | ~160 |
+| `daily` | `15 6 * * *` | fixtures + yesterday's results (football-data.org, ESPN), FPL injuries, Kalshi, team news for kickoffs in the next 36 h, `validate --strict` (data-QA agent on a FAIL); commits `reports/qa/` | 0 | avg ~17,000, busiest day ~75,000 (team news) + data-QA only on a new FAIL (~5,000) | ~270 |
+| `settle` | `40 5 * * *` | gate; the morning after a round: results, settle picks + CLV, refit models | 0 | 0 | ~60 |
+| `weekly` | `0 8 * * 2` (Tuesday) | review agent; commits `reports/weekly/` | 0 | ~6,000 once a week | ~15 |
+| **Total** | | | **~120-195** (hard cap 400; guard refuses beyond it) | **under 200,000 per model per day** | **~1,435** |
+
+### Why these triggers
+- **tick**: kickoffs in the five leagues fall between 10:00 and 21:15 UTC (2023/24-2025/26 data), so the
+  pre-close band (45-75 min before) is always inside 09:07-20:37. Minutes :07/:37 avoid the busy top of
+  the hour, when GitHub may delay or drop scheduled runs. The gate decides on the run's *scheduled* slot, so
+  a run that starts 15 min late makes the same decision. If a run is dropped, the next tick catches the
+  window 20-45 min before kickoff (lineups are out by then). It never pulls the same window twice: a pull
+  after kickoff - 80 min counts, and `odds_api` refuses a forced pull within 40 min of the last one.
+- **early-odds**: every 6 h means the opening pull lands 66-72 h before the first kickoff of a round.
+- **daily** at 06:15: team news covers kickoffs up to 18:15 the next day, so every match is read once a
+  day or two before kickoff. A preview whose team-news section hasn't changed since it was read is not
+  sent again (hash in `job_state`), so a match that falls in two consecutive windows normally costs one
+  call. Sports Mole pages load at most once a day, even across re-runs (`job_state` fetch dates).
+- **settle** runs its gate every morning but goes only when matches were played since the last settle and
+  nothing kicks off in the next 18 h (e.g. Tuesday after a Fri-Mon round), or when finished picks have
+  waited more than 3 days.
+- **weekly** Tuesday 08:00, after the weekend round has settled at 05:40.
+
+## Odds API credits
+Each paid call is 1 credit (`markets=h2h`, 10 bookmaker keys). The 2024/25 season had 87-154
+league-kickoff windows a month (mean ~129): that's the pre-close count. Opening pulls are about one per
+league per round. Expected: ~120-195 credits/month, below our hard budget of 400 (the free plan has 500).
+The guard (`ingest/odds_api.CreditGuard`) reads the `odds_api_usage` table, so it works on a fresh runner.
+It refuses a call when `x-requests-remaining` < 50, when used + planned > 400, or when this month's pace
+projects past 400. The free `/events` calls cost 0 and are checked (`x-requests-last`). Historical-odds
+endpoints are never called.
+
+## Groq tokens (free plan: 30 requests/min, 8,000 tokens/min, 1,000 requests/day, 200,000 tokens/day per model)
+- Team news: one call per match with a Sports Mole preview (plus a retry when the reply fails validation).
+  Measured with `openai/gpt-oss-120b` on the same 9 EPL previews, the same day (2026-11-28):
+
+  | reasoning effort | records | quotes verified | tokens / match | minutes (9 matches) |
+  |---|---|---|---|---|
+  | low | 83 | 53 (64%) | 2,624 | 3.3 |
+  | medium | 86 | 53 (62%) | 4,311 | 6.9 |
+
+  Low effort found almost the same records, verified as many quotes, and used 39% fewer tokens in half
+  the time, so production uses it (`GROQ_REASONING_EFFORT=low`). (An earlier medium run, on older preview
+  text, verified 87%; verification depends on the text more than on the effort level.) A month has ~180-200 matches, about
+  6-7 new previews a day on average and up to ~25 on the busiest day (Friday's run covers Friday
+  evening and all of Saturday).
+- Budget guard: before each match, the agent checks the model's tokens used in the last 24 h (the
+  `llm_usage` table, so it works on a fresh runner). It keeps 15,000 tokens in reserve for the review
+  and data-QA agents. If `gpt-oss-120b` is low it switches to `openai/gpt-oss-20b` (its own 200,000/day
+  quota). If both are low, the remaining matches (furthest kickoffs) are deferred to the next run.
+- Review: one call a week (~6,000 tokens). Data-QA: only when validation FAILs with a new signature.
+  Both check the budget first and use the fallback model the same way.
+- The fallback is not quota stretching: one account and one key; Groq publishes a separate daily limit
+  for each model, and the owner chose this fallback (2026-11-27).
+- Known gaps: the client paces tokens/min from prompt size plus the last reply's size; if Groq counted
+  the requested `max_completion_tokens` (4,096) against the 8,000/min limit, long prompts would get 429s,
+  which the client waits out (short retry-after) or fails fast (long). Tokens spent on a call that ends in
+  an HTTP error are not logged (rare; the 15,000-token reserve covers it).
+
+## GitHub Actions minutes
+GitHub bills each job in whole minutes (rounded up). A tick that exits at the gate takes about 30-40 s
+(checkout, setup-python without the pip cache, a 4-package install, one DB query) and is billed 1 minute.
+The pip cache is restored only once the gate says go. **These are estimates: after the first week, read
+the run timings (Actions tab) and update this table.** If gate-only runs take over 60 s they bill 2
+minutes, which adds ~630 minutes and goes over the private allowance (then use option 1 or 2 below).
+
+| Workflow | Runs / month | Billed minutes per run | Minutes / month |
+|---|---|---|---|
+| tick, gate only | ~630 | 1 | ~630 |
+| tick, active | ~100 | ~3 (full install from the pip cache, ~15-25 API calls 3 s apart, pricing) | ~300 |
+| early-odds | ~120 (~20 active) | 1 / ~3 | ~160 |
+| daily | ~30 | ~9, up to ~16 on the busiest day (install + Chromium, ~30 ESPN scoreboard calls, rosters, previews, Groq at 8,000 tokens/min) | ~270 |
+| settle | ~30 (~10 active) | 1 / ~3 | ~60 |
+| weekly | ~4 | ~3 | ~15 |
+| **Total** | | | **~1,435** |
+
+A **private** repository on GitHub Free includes $12 of Actions compute a month, about **2,000 Linux
+minutes**. The estimate is **~1,435**, so it fits, with ~28% headroom. Busy months (December,
+congested fixture lists) run higher. The estimate is rough until real runs show the timings: check
+Settings → Billing → Usage after the first week.
+
+**Options if it runs over** (none needs a paid plan):
+1. **Make the repository public.** Standard GitHub-hosted runners are free in public repositories, so the
+   whole schedule costs 0 minutes. No secrets are in the code (they are Actions secrets and `.env`, which
+   is gitignored); fork pull requests can't read secrets; workflow logs become public (they print no
+   secrets, which GitHub also masks). Caveat: GitHub disables scheduled workflows in a public repo after
+   60 days without repository activity. The weekly report commit counts as activity.
+2. **Trim weekday tick hours** to `7,37 15-20 * * 1-5` plus the full range on weekends. Saves ~270
+   minutes, but misses the rare weekday daytime kickoffs (Boxing Day, Easter Monday: about 7 a season).
+3. **Run early-odds twice a day** (`20 0,12 * * *`). Saves ~60 minutes; the opening pull lands 60-72 h
+   before the round.
+4. Paying for extra minutes is **not** an option (free tools only).
+
+## Other free-tier limits to watch
+- **Supabase Free:** 500 MB database (the copied history is ~25 MB as SQLite), 5 GB egress a month
+  (`validate` reads all odds rows daily, ~10 MB; pricing reads match history, ~2 MB per active tick: well
+  under 1 GB/month). Free projects pause after a week of inactivity; the scheduled jobs keep it active.
+- **football-data.org:** 10 calls/min; we make ~2 per daily run and ~1 per settle run.
+- **ESPN / FPL / Kalshi:** public JSON, 3 s between calls; see `docs/sources.md`. Their file caches only
+  last within one run on GitHub (each runner starts with an empty disk), so call volume is set by the
+  cron and the gates, not by the cache windows.
+- **Odds API failures:** a paid call that errors is still logged as 1 credit and a pull, so the gate never
+  retries the same window at once; a call the credit guard refuses fails the run (an issue opens).
+- **Pages:** Playwright loads only the page itself and same-site scripts/XHR; images, fonts, styles, ads
+  and third-party hosts are blocked, so the 3 s spacing covers every request.

@@ -330,9 +330,14 @@ def run(days: int = 7, engine=None, now: datetime | None = None, llm: LLM | None
     with session_scope(engine) as s:
         fig = gather(s, now, days)
     source = json.dumps(fig.payload, indent=1, ensure_ascii=False)
-    llm = llm or get_llm()
+    llm = llm or get_llm(engine=engine)
     review, error = None, None
+    if not llm.ensure_budget(len(source) // 3 + 8000):
+        error = "daily LLM token budget too low on every model; report written without text"
+        log.warning(error)
     try:
+        if error:
+            raise LLMError(error)
         review = llm.ask(AGENT, SYSTEM, source, ReviewOutput,
                          check=lambda o: check_output(o, fig, source)).value
     except LLMError as exc:

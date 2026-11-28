@@ -54,7 +54,8 @@ itself on a schedule and is shown on a simple website. This is a university Appl
 - pandas, numpy, scipy, requests, SQLAlchemy 2.x, pydantic, python-dotenv, soccerdata, penaltyblog,
   matplotlib, playwright, pyyaml, anthropic, streamlit
 - Database: SQLite (`data/odds.db`) locally; Supabase Postgres (free tier) in production via `DATABASE_URL`
-- Scheduling: GitHub Actions cron. Website: Streamlit.
+- Scheduling: GitHub Actions cron (`.github/workflows/`, jobs in `docs/schedule.md`). Website: Streamlit.
+- Postgres driver: `psycopg[binary]` (approved 2026-11-27); use Supabase's transaction-pooler URL.
 
 ## Layout
 ```
@@ -91,6 +92,9 @@ tests/  reports/  docs/  .github/workflows/
   sharp_source, sharp_taken_at)`
 - `picks(id, prediction_id, outcome, bookmaker, price, ev, stake_frac, sharp_source, sharp_taken_at, p_sharp,
   closing_price, clv, result)` (the sharp price that judged the pick)
+- Run state (Phase 6, approved 2026-11-27): `llm_usage` (one row per LLM call; Groq daily budget),
+  `odds_api_usage` (x-requests-* per call; credit guard), `job_state(key, value, updated_at)` (team-news
+  preview hashes, page-fetch dates, last runs, data-QA signature). GitHub runners keep no files.
 
 ## Pricing conventions
 - Store decimal odds; convert to American only for display.

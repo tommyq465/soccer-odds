@@ -14,6 +14,7 @@ dependencies = [
     "scipy",
     "requests",
     "sqlalchemy>=2.0",
+    "psycopg[binary]>=3.1",  # Postgres driver for Supabase (user-approved 2026-11-27)
     "pydantic>=2",
     "python-dotenv",
     "soccerdata",
@@ -30,6 +31,7 @@ dev = ["pytest", "ruff"]
 
 [project.scripts]
 oddsmaker-init-db = "oddsmaker.db.schema:main"
+oddsmaker-copy-to-postgres = "oddsmaker.db.copy_to_postgres:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/oddsmaker"]

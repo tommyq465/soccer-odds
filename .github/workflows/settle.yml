@@ -1,0 +1,50 @@
+# The morning after each round: results, settle picks, CLV, refit the live models.
+# The gate runs every morning and goes only when matches were played since the last settle and
+# nothing kicks off in the next 18 h (or finished picks have waited over 3 days).
+name: settle
+
+on:
+  schedule:
+    - cron: "40 5 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: settle
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  settle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          full: "false"
+      - name: Gate (round over?)
+        id: gate
+        run: python -m oddsmaker.jobs.gate settle
+      - name: Restore the pip cache
+        if: steps.gate.outputs.go == 'true' || github.event_name == 'workflow_dispatch'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
+      - name: Install the project
+        if: steps.gate.outputs.go == 'true' || github.event_name == 'workflow_dispatch'
+        run: pip install --quiet --disable-pip-version-check .
+      - name: Results, settle, CLV, refit
+        if: steps.gate.outputs.go == 'true' || github.event_name == 'workflow_dispatch'
+        env:
+          FOOTBALL_DATA_ORG_KEY: ${{ secrets.FOOTBALL_DATA_ORG_KEY }}
+        run: python -m oddsmaker.jobs.run settle
+      - if: failure()
+        uses: ./.github/actions/report-failure

@@ -42,6 +42,32 @@ def is_sportsbook(url: str) -> bool:
     return any(s in host for s in SPORTSBOOK_HOSTS)
 
 
+KEEP_RESOURCES = ("document", "script", "xhr", "fetch")
+
+
+def _site(host: str) -> str:
+    """Last two labels, or three for .co.uk-style hosts ('www.sportsmole.co.uk' ->
+    'sportsmole.co.uk')."""
+    parts = host.lower().split(".")
+    two_level = len(parts) >= 3 and len(parts[-1]) == 2 and parts[-2] in ("co", "com", "org", "ac")
+    n = 3 if two_level else 2
+    return ".".join(parts[-n:])
+
+
+def _only_page_requests(route) -> None:
+    """Browser requests other than the page itself are blocked: no images, fonts, styles,
+    media, ads or third-party hosts (the 3 s spacing rule then covers every request we make).
+    Same-site scripts and XHR stay allowed in case the page renders its text client-side."""
+    req = route.request
+    frame = req.frame
+    page_url = frame.url if frame is not None and frame.url.startswith("http") else req.url
+    same_site = _site(urlsplit(req.url).netloc) == _site(urlsplit(page_url).netloc)
+    if req.resource_type in KEEP_RESOURCES and (same_site or req.is_navigation_request()):
+        route.continue_()
+    else:
+        route.abort()
+
+
 @dataclass
 class PageText:
     url: str
@@ -54,8 +80,12 @@ class PlaywrightFetcher:
     """Use as a context manager: the browser starts on the first uncached fetch only."""
 
     def __init__(self, cache_dir: Path = PAGE_CACHE, interval: float = MIN_REQUEST_INTERVAL_S,
-                 robots: PoliteClient | None = None, timeout_ms: int = 45000):
+                 robots: PoliteClient | None = None, timeout_ms: int = 45000, state=None):
         self.cache_dir = cache_dir
+        # Optional run state (db.state.DbState): when each URL was last loaded. A GitHub runner
+        # starts with an empty cache, so this is what keeps a re-run from loading a page twice
+        # in a day; the page is then skipped instead.
+        self.state = state
         self.robots = robots or PoliteClient(interval=interval)
         # One throttle for robots.txt and page loads, so no two requests are < 3 s apart.
         self.throttle = self.robots.throttle
@@ -104,10 +134,17 @@ class PlaywrightFetcher:
             self._pw = sync_playwright().start()
             self._browser = self._pw.chromium.launch(headless=True)
             self._context = self._browser.new_context(user_agent=USER_AGENT)
+            self._context.route("**/*", _only_page_requests)
         return self._context.new_page()
 
     def _failed_recently(self, path: Path) -> bool:
         return cache_is_fresh(path.with_suffix(".failed"), ONE_DAY)
+
+    def _loaded_recently(self, url: str, max_age: timedelta) -> bool:
+        if self.state is None:
+            return False
+        last = self.state.get(f"page_fetch:{url}")
+        return bool(last) and datetime.now(UTC) - datetime.fromisoformat(last) < max_age
 
     def _mark_failed(self, path: Path, reason: str) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -123,6 +160,9 @@ class PlaywrightFetcher:
             return self._load(path)
         if self._failed_recently(path):
             return self._load(path) if path.exists() else None
+        if self._loaded_recently(url, max_age):
+            log.info("skipped %s: already loaded in the last day (no local cache)", url)
+            return None
         try:
             self.robots.check_robots(url)
         except Exception as exc:  # disallowed, or robots.txt unreadable: don't fetch today
@@ -131,6 +171,8 @@ class PlaywrightFetcher:
             return None
         self.throttle.wait()
         self.network_calls += 1
+        if self.state is not None:
+            self.state.set(f"page_fetch:{url}", datetime.now(UTC).isoformat())
         page = None
         try:
             page = self._page()

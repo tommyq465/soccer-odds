@@ -1,6 +1,6 @@
 """The Odds API -> odds_snapshots (source='odds_api'): Pinnacle plus Indiana sportsbooks, 1X2 only.
 
-Run: python -m oddsmaker.ingest.odds_api [--mode auto|opening|pre_close] [--leagues EPL ..]
+Run: python -m oddsmaker.ingest.odds_api [--mode auto|early|opening|pre_close] [--leagues EPL ..]
      [--max-credits 5] [--dry-run]
 
 Every rule in "The Odds API budget" (CLAUDE.md):
@@ -18,7 +18,9 @@ Every rule in "The Odds API budget" (CLAUDE.md):
       same time share the call. Dedupe is per league (usage log + newest DB snapshot).
   The first snapshot of a match is stored as kind='opening', later ones as 'pre_close'. The closing
   line is the last pre_close snapshot before kickoff, picked at read time (append-only table).
-- x-requests-remaining / -used / -last are logged on every call (log + data/odds_api_usage.jsonl).
+- x-requests-remaining / -used / -last are logged on every call (log + the odds_api_usage table;
+  Phase 6 moved it from a gitignored file so the guard works on a fresh GitHub runner).
+- mode early (the 72 h workflow) runs only the opening branch of auto, with the same dedupe.
   The guard refuses a paid call when remaining < 50, when used + planned > 400 (our hard monthly
   budget), or when this calendar month's pace projects past 400.
 - Historical-odds endpoints are never used.
@@ -31,20 +33,19 @@ from __future__ import annotations
 
 import argparse
 import calendar
-import json
 import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import yaml
-from sqlalchemy import select
+from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 
-from oddsmaker.config import DATA_DIR, LEAGUES, REPO_ROOT, get_settings
+from oddsmaker.config import LEAGUES, REPO_ROOT, get_settings
 from oddsmaker.db.append_only import insert_odds_snapshots
-from oddsmaker.db.models import OddsSnapshot
-from oddsmaker.ingest.api import ApiClient
+from oddsmaker.db.models import OddsApiUsage, OddsSnapshot
+from oddsmaker.ingest.api import ApiClient, ApiError
 from oddsmaker.ingest.common import PRICEABLE_STATUS, find_match, snapshot_kind
 from oddsmaker.teams import TeamResolver, sync_teams
 
@@ -53,7 +54,6 @@ log = logging.getLogger(__name__)
 SOURCE = "odds_api"
 BASE_URL = "https://api.the-odds-api.com/v4"
 BOOKMAKERS_YAML = REPO_ROOT / "config" / "bookmakers.yaml"
-USAGE_LOG = DATA_DIR / "odds_api_usage.jsonl"
 
 MAX_BOOKMAKER_KEYS = 10  # more keys = more than 1 credit per call
 MONTHLY_BUDGET = 400  # our hard limit (the free plan has 500)
@@ -109,7 +109,10 @@ def _hdr_int(headers: dict, name: str) -> int | None:
 
 @dataclass
 class CreditGuard:
-    usage_log: Path = USAGE_LOG
+    """Credit limits from the odds_api_usage table (Phase 6: the log lives in the database, so
+    the pace projection and dedupe work on a fresh GitHub runner)."""
+
+    engine: Engine
     budget: int = MONTHLY_BUDGET
     min_remaining: int = MIN_REMAINING
     remaining: int | None = None
@@ -119,7 +122,7 @@ class CreditGuard:
     def record(self, endpoint: str, sport: str, headers: dict, status: int,
                now: datetime | None = None) -> dict:
         now = now or datetime.now(UTC)
-        entry = {"ts": now.isoformat(timespec="seconds"), "endpoint": endpoint, "sport": sport,
+        entry = {"ts": now, "endpoint": endpoint, "sport": sport,
                  "status": status, "remaining": _hdr_int(headers, "x-requests-remaining"),
                  "used": _hdr_int(headers, "x-requests-used"),
                  "last": _hdr_int(headers, "x-requests-last")}
@@ -127,51 +130,33 @@ class CreditGuard:
             self.remaining, self.used = entry["remaining"], entry["used"]
         log.info("odds-api %s %s: HTTP %s, x-requests-remaining=%s used=%s last=%s", endpoint,
                  sport, status, entry["remaining"], entry["used"], entry["last"])
-        self.usage_log.parent.mkdir(parents=True, exist_ok=True)
-        with self.usage_log.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(entry) + "\n")
+        with Session(self.engine) as s:  # committed at once: survives a later failure
+            s.add(OddsApiUsage(**entry))
+            s.commit()
         self.entries.append(entry)
         return entry
 
     def load_state(self) -> None:
         """Last known remaining/used from the usage log (before any call this run)."""
-        if not self.usage_log.exists():
-            return
-        for line in self.usage_log.read_text(encoding="utf-8").splitlines():
-            try:
-                e = json.loads(line)
-            except ValueError:
-                continue
-            if e.get("remaining") is not None:
-                self.remaining, self.used = e["remaining"], e.get("used")
+        with Session(self.engine) as s:
+            row = s.execute(select(OddsApiUsage.remaining, OddsApiUsage.used)
+                            .where(OddsApiUsage.remaining.is_not(None))
+                            .order_by(OddsApiUsage.ts.desc(), OddsApiUsage.id.desc())
+                            .limit(1)).first()
+        if row is not None:
+            self.remaining, self.used = row
 
     def last_pull(self, sport: str) -> datetime | None:
         """Time of the last paid odds call for ``sport`` in the usage log."""
-        last = None
-        if not self.usage_log.exists():
-            return None
-        for line in self.usage_log.read_text(encoding="utf-8").splitlines():
-            try:
-                e = json.loads(line)
-                if e.get("endpoint") == "odds" and e.get("sport") == sport:
-                    last = datetime.fromisoformat(e["ts"])
-            except (ValueError, KeyError):
-                continue
-        return last
+        with Session(self.engine) as s:
+            return s.execute(select(func.max(OddsApiUsage.ts)).where(
+                OddsApiUsage.endpoint == "odds", OddsApiUsage.sport == sport)).scalar()
 
     def spent_this_month(self, now: datetime) -> int:
-        total = 0
-        if not self.usage_log.exists():
-            return 0
-        for line in self.usage_log.read_text(encoding="utf-8").splitlines():
-            try:
-                e = json.loads(line)
-                ts = datetime.fromisoformat(e["ts"])
-            except (ValueError, KeyError):
-                continue
-            if (ts.year, ts.month) == (now.year, now.month):
-                total += e.get("last") or 0
-        return total
+        start = datetime(now.year, now.month, 1, tzinfo=UTC)
+        with Session(self.engine) as s:
+            return int(s.execute(select(func.coalesce(func.sum(OddsApiUsage.last), 0)).where(
+                OddsApiUsage.ts >= start, OddsApiUsage.ts <= now)).scalar() or 0)
 
     def projected(self, planned: int, now: datetime) -> float:
         """This calendar month's credits, extrapolated linearly from the pace so far."""
@@ -198,9 +183,9 @@ class CreditGuard:
 def make_client() -> ApiClient:
     key = get_settings().odds_api_key
     if not key:
-        raise SystemExit("ODDS_API_KEY is not set in .env")
+        raise SystemExit("ODDS_API_KEY is not set (.env or Actions secret)")
     client = ApiClient(BASE_URL, SOURCE, secret_params=("apiKey",))
-    client.api_key = key  # type: ignore[attr-defined]
+    client.api_key = key.get_secret_value()  # type: ignore[attr-defined]
     return client
 
 
@@ -228,9 +213,17 @@ def fetch_odds(client: ApiClient, guard: CreditGuard, sport: str, bookmakers: Bo
               "bookmakers": ",".join(bookmakers.keys), "dateFormat": "iso",
               "commenceTimeFrom": _iso(now), "commenceTimeTo": _iso(now + PULL_HORIZON)}
     assert params["markets"] == "h2h" and len(bookmakers.keys) <= MAX_BOOKMAKER_KEYS
-    data = client.get_json(f"/sports/{sport}/odds", params, use_cache=False,
-                           write_cache=False)
-    entry = guard.record("odds", sport, client.last_response_headers, 200, now)
+    try:
+        data = client.get_json(f"/sports/{sport}/odds", params, use_cache=False,
+                               write_cache=False)
+    except ApiError:
+        # Counted as a spent credit and a pull: the provider may have charged for it, and the
+        # gate / dedupe must not retry the same window at once.
+        guard.record("odds", sport, {"x-requests-last": str(CREDITS_PER_CALL)}, 0,
+                     datetime.now(UTC))
+        raise
+    entry = guard.record("odds", sport, client.last_response_headers, 200,
+                         client.last_fetched_at or now)
     if entry["last"] is not None and entry["last"] > CREDITS_PER_CALL:
         raise BudgetRefused(f"odds call cost {entry['last']} credits; expected 1. Stopping.")
     return data
@@ -298,6 +291,9 @@ def pull_reason(session: Session, league: str, events: list[dict], resolver: Tea
       30-min cron exactly one tick lands in the band, so one pull per kickoff window.
     - opening: a kickoff within 72 h with no Odds API snapshot, and no league pull in the
       last 24 h (at most one opening call per league per day, even if a match stays unpriced).
+    Modes: auto = both rules; early = the opening rule only (the 72 h workflow); pre_close =
+    forced by the tick workflow (which chose the window), except within 40 min of the last
+    pull; opening = forced (manual use).
     """
     upcoming = []
     for ev in events:
@@ -311,12 +307,16 @@ def pull_reason(session: Session, league: str, events: list[dict], resolver: Tea
             upcoming.append((ko, m))
     if not upcoming:
         return None  # nothing within 72 h: never pay
+    since = (now - last_pull) if last_pull else None
     if mode == "opening":
         return "opening (forced)"
     if mode == "pre_close":
+        # Forced by the tick workflow, which picks the kickoff window itself; still never twice
+        # within the dedupe interval (a re-run tick must not buy the same window again).
+        if since is not None and since < PRE_CLOSE_DEDUP:
+            return None
         return "pre_close (forced)"
-    since = (now - last_pull) if last_pull else None
-    if since is None or since >= PRE_CLOSE_DEDUP:
+    if mode == "auto" and (since is None or since >= PRE_CLOSE_DEDUP):
         for ko, m in upcoming:
             if PRE_CLOSE_FROM <= ko - now <= PRE_CLOSE_TO:
                 return f"pre_close: {m.home_id} v {m.away_id} kicks off {ko:%H:%M} UTC"
@@ -338,10 +338,10 @@ def ingest(mode: str = "auto", leagues: list[str] | None = None, max_credits: in
     now = now or datetime.now(UTC)
     bookmakers = load_bookmakers()
     resolver = TeamResolver.from_config()
-    client, guard = make_client(), CreditGuard()
-    guard.load_state()
     engine = engine or get_engine()
     create_all(engine)
+    client, guard = make_client(), CreditGuard(engine)
+    guard.load_state()
     totals = {"credits_spent": 0, "leagues_pulled": [], "snapshots_seen": 0,
               "snapshots_inserted": 0, "unmatched_events": 0, "refused": None}
 
@@ -414,7 +414,8 @@ def ingest(mode: str = "auto", leagues: list[str] | None = None, max_credits: in
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Pinnacle + Indiana sportsbook 1X2 odds.")
-    parser.add_argument("--mode", choices=("auto", "opening", "pre_close"), default="auto")
+    parser.add_argument("--mode", choices=("auto", "early", "opening", "pre_close"),
+                        default="auto", help="early = only the opening pull, with its dedupe")
     parser.add_argument("--leagues", nargs="*", default=list(LEAGUES), choices=list(LEAGUES))
     parser.add_argument("--max-credits", type=int, default=5,
                         help="upper bound on credits this run may spend")

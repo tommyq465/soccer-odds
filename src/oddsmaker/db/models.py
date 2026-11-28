@@ -255,3 +255,49 @@ class Pick(Base):
     closing_price: Mapped[float | None] = mapped_column(Float)
     clv: Mapped[float | None] = mapped_column(Float)
     result: Mapped[str | None] = mapped_column(String(8))  # win | loss | void
+
+
+# --- run state (Phase 6, user-approved 2026-11-27) ----------------------------------------------
+# GitHub Actions runners start empty, so usage logs and small run markers live in the database.
+
+class LLMUsage(Base):
+    """One row per LLM attempt (agents/llm.py). The Groq daily budget guard sums these."""
+
+    __tablename__ = "llm_usage"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    at: Mapped[datetime] = mapped_column(UTCDateTime, index=True, default=utcnow)
+    agent: Mapped[str] = mapped_column(String(32))
+    provider: Mapped[str] = mapped_column(String(16))
+    model: Mapped[str] = mapped_column(String(64))
+    attempt: Mapped[int] = mapped_column(Integer)
+    input_tokens: Mapped[int] = mapped_column(Integer)
+    output_tokens: Mapped[int] = mapped_column(Integer)
+    cost_usd: Mapped[float | None] = mapped_column(Float)
+    ok: Mapped[bool] = mapped_column(Boolean)
+    problems: Mapped[str | None] = mapped_column(Text)  # JSON list, first 5 problems
+
+
+class OddsApiUsage(Base):
+    """One row per The Odds API call (ingest/odds_api.py): the x-requests-* headers."""
+
+    __tablename__ = "odds_api_usage"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ts: Mapped[datetime] = mapped_column(UTCDateTime, index=True)
+    endpoint: Mapped[str] = mapped_column(String(16))  # events | odds
+    sport: Mapped[str] = mapped_column(String(64))
+    status: Mapped[int] = mapped_column(Integer)
+    remaining: Mapped[int | None] = mapped_column(Integer)
+    used: Mapped[int | None] = mapped_column(Integer)
+    last: Mapped[int | None] = mapped_column(Integer)  # credits this call cost
+
+
+class JobState(Base):
+    """Small key/value run state: team-news preview hashes, page-fetch dates, last runs."""
+
+    __tablename__ = "job_state"
+
+    key: Mapped[str] = mapped_column(String(255), primary_key=True)
+    value: Mapped[str] = mapped_column(Text)  # JSON
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

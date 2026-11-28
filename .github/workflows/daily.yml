@@ -1,0 +1,48 @@
+# Once a day: fixtures and yesterday's results (football-data.org + ESPN), FPL injuries, a Kalshi
+# snapshot, the team-news agent for matches kicking off in the next 36 h (Groq), and
+# validate --strict (the data-QA agent writes reports/qa/ on a FAIL). The QA report and any
+# alias it auto-applies to config/teams.yaml are committed back to the repository.
+# football-data.co.uk is not fetched here (its terms): history refreshes stay manual.
+name: daily
+
+on:
+  schedule:
+    - cron: "15 6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: daily
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  daily:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      LLM_PROVIDER: groq
+      LLM_MODEL: openai/gpt-oss-120b
+      GROQ_FALLBACK_MODEL: openai/gpt-oss-20b
+      GROQ_REASONING_EFFORT: low
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          browser: "true"
+      - name: Fixtures, FPL, Kalshi, team news, validation
+        env:
+          FOOTBALL_DATA_ORG_KEY: ${{ secrets.FOOTBALL_DATA_ORG_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: python -m oddsmaker.jobs.run daily
+      - name: Commit data-QA reports
+        if: always()
+        uses: ./.github/actions/commit-reports
+        with:
+          paths: reports/qa config/teams.yaml
+          message: "data-QA report (scheduled)"
+      - if: failure()
+        uses: ./.github/actions/report-failure

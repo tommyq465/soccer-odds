@@ -1,0 +1,50 @@
+# Opening odds about 72 h before each round: every 6 h the gate looks for leagues with a
+# kickoff in the next 72 h that has no Odds API price yet (at most one pull per league per
+# 24 h). One pull covers the next 5 days, so a whole Fri-Mon round costs 1 credit per league.
+name: early-odds
+
+on:
+  schedule:
+    - cron: "20 0,6,12,18 * * *"
+  workflow_dispatch:
+
+concurrency:  # shared with tick: two Odds API workflows never decide at the same time
+  group: odds-api
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  early:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          full: "false"
+      - name: Gate (unpriced kickoff within 72 h?)
+        id: gate
+        run: python -m oddsmaker.jobs.gate early
+      - name: Restore the pip cache
+        if: steps.gate.outputs.go == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
+      - name: Install the project
+        if: steps.gate.outputs.go == 'true'
+        run: pip install --quiet --disable-pip-version-check .
+      - name: Opening odds pull and pricing
+        if: steps.gate.outputs.go == 'true'
+        env:
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+        run: python -m oddsmaker.jobs.run early --leagues ${{ steps.gate.outputs.leagues }}
+      - if: failure()
+        uses: ./.github/actions/report-failure

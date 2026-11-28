@@ -141,15 +141,16 @@ Deferred items. Check this file at the start of every phase.
     hosted one would likely verify more.
   - Single-name players ("Joelinton", "Savio") don't match FPL's full names on purpose (a lone name like
     "Gabriel" is ambiguous); they show as "absence not in FPL" in comparisons.
-- [ ] **Phase 6, Groq daily budget on CI (free-tier-guard F2):** `GroqProvider.tokens_today()` reads
+- [x] **Phase 6, Groq daily budget on CI (free-tier-guard F2):** done in Phase 6 (llm_usage table). `GroqProvider.tokens_today()` reads
   `data/llm_usage.jsonl`, which is empty on a fresh GitHub runner, so the 200,000 tokens/day guard would see 0.
   Persist the usage log (DB table, committed file or Actions cache) or cap matches per run before scheduling.
   (F1, an uncapped 429 wait, was fixed: a retry-after over 120 s now fails the call.)
-- [ ] Squad check edge case (free-tier-guard F4): a roster cached up to 1 day may miss a brand-new signing and
-  drop his record. Consider a soft flag instead of a rejection when the roster is old or small.
-- [ ] Low priority: `jobs/validate.py` check 3 does not scan the ESPN `/teams` names `ingest/squads.py` resolves
+- [x] Squad check edge case (free-tier-guard F4): Phase 6 refetches the squad once (bypassing the cache)
+  before a record is dropped (`Squads.refresh`, `MatchBundle.refreshed_squad`).
+- [x] Low priority (done in Phase 6): `jobs/validate.py` check 3 did not scan the ESPN `/teams` names `ingest/squads.py` resolves
   (an unmapped club only skips that team's squad check, with a log warning). Add the `espn_rosters` cache to it.
-- [ ] **Provider choice for Phase 6.** Groq added as a third provider (free plan, `openai/gpt-oss-120b`), with
+- [x] **Provider choice for Phase 6:** Groq `openai/gpt-oss-120b` in production (owner, 2026-11-27),
+  Ollama for local tests. Groq added as a third provider (free plan, `openai/gpt-oss-120b`), with
   client-side limits (8,000 tokens/min, 30 requests/min, 200,000 tokens/day; 429 + retry-after handled). Same 9
   EPL matches, 2026-11-28:
 
@@ -164,8 +165,9 @@ Deferred items. Check this file at the start of every phase.
   so a 40-match weekend is about 190,000 tokens: close to the 200,000/day cap if run in one day. Spread the
   pulls (previews appear 1-2 days before kickoff) or cap matches per run. GitHub Actions can call Groq (no
   local model needed); `GROQ_API_KEY` would go into the repo's Actions secrets.
-- [ ] **Phase 6 schedule:** `team_news` after `fpl_injuries` and `lineups`, before `price_upcoming`;
-  `validate --strict --qa` daily; `review` weekly. Re-extraction happens only when a match's evidence changes.
+- [x] **Phase 6 schedule:** done (`docs/schedule.md`). Owner's change: team news runs once a day for the next
+  36 h (not in the tick); the tick's news holds read the stored records. `validate --strict` (QA on FAIL)
+  daily, `review` weekly. Re-extraction only when a preview's section changes (hash in `job_state`).
 - [ ] **Phase 7 site: credit sources.** Wherever a team-news fact appears, link its source: `credit_name` /
   `credit_url` from `config/news_sources.yaml` (Sports Mole, ESPN), FPL for FPL rows. Never show article text.
 - [ ] **ESPN injuries schema unverified:** the endpoint returned empty lists on 2026-11-19 and 2026-11-27. The
@@ -177,29 +179,49 @@ Deferred items. Check this file at the start of every phase.
 - [x] **Legacy FPL rows:** the 95 pre-Phase-5 FPL rows were backfilled to `applied = 1` (owner decision
   2026-11-27: they come straight from the official FPL API, not the LLM). `source` stays NULL on them (readers
   treat NULL + the FPL URL as FPL). Backup: `data/backups/odds-before-applied-backfill-2026-11-27.db`.
-- [ ] **free-tier-guard F4 (pre-existing):** `ODDS_API_KEY` / `FOOTBALL_DATA_ORG_KEY` are plain `str` in
-  `Settings`, so `repr(get_settings())` would show them; make them `SecretStr` like the Anthropic key.
-- [ ] **GitHub Actions minutes (free-tier-guard W1):** still applies to the Phase 6 cron.
-- [ ] `reports/qa/last_failures.json` is run state; on a GitHub runner, commit it or persist it with the DB.
+- [x] **free-tier-guard F4:** `ODDS_API_KEY` / `FOOTBALL_DATA_ORG_KEY` are `SecretStr` (Phase 6).
+- [x] **GitHub Actions minutes (free-tier-guard W1):** estimated in `docs/schedule.md`.
+- [x] `reports/qa/last_failures.json`: the signature is in `job_state` when run from validate (Phase 6).
 
-## Due in Phase 6 (automation / Supabase)
-- [ ] **Cron for the live jobs**, e.g. every 30 min: `fixtures` (cached 30 min) -> `odds_api --mode auto` ->
-  `kalshi` -> `lineups` -> `fpl_injuries` -> `price_upcoming`. Check the Odds API credit estimate again
-  against the real workflow schedule with the free-tier-guard.
-- [ ] **football-data.org terms**: read the site terms before the public website shows derived numbers.
-- [ ] **Persist the Odds API usage log** (free-tier-guard F3). `data/odds_api_usage.jsonl` is gitignored, so on a
-  GitHub runner the pace projection sees no history. The hard cap (`x-requests-used`) and the per-league dedupe
-  (which also reads the newest DB snapshot) still hold. Move the log to a DB table or a workflow artifact.
-- [ ] **GitHub Actions minutes** (F9). A 30-min cron running every job is ~1,440 runs/month: over the 2,000 free
-  minutes of a private repo at >1.4 min/run. Use one consolidated workflow per tick with cached pip, limit the
-  odds/lineups tick to match hours (e.g. `*/30 10-23 * * *`), run fixtures/FPL hourly or less. Check whether the
-  repo is public (no minute limit on standard runners).
-- [ ] **Kalshi rate limit** (F6): record Kalshi's published limit in `docs/sources.md` before scheduling.
-- [ ] **Confirm automated fetching with football-data.co.uk** before enabling the daily cron. Their data page
-  says use is "intended for private individuals only, NOT commerical or data training products using automated
-  bots/scrapers/AI" (see `docs/sources.md`). Consider emailing the owner (`contact.php`).
-- [ ] **Make the default DB path work outside a source checkout.** `REPO_ROOT` in `src/oddsmaker/config.py`
-  uses `Path(__file__).parents[2]`. For GitHub Actions and Supabase, rely on `DATABASE_URL` or add an override.
-- [ ] **Postgres check of `jobs/validate.py`.** Check 7's raw-format test is SQLite-only; verify `DATE()` in
-  check 5 on Postgres.
+## Done in Phase 6 (automation / Supabase, 2026-11-27)
+- [x] **Cron for the live jobs:** five workflows (`.github/workflows/`), one runner (`jobs/run.py`), cheap
+  gates (`jobs/gate.py`). Credits, Groq tokens and Actions minutes per job in `docs/schedule.md`.
+- [x] **football-data.org terms** read (2026-11-27, `docs/sources.md`): the site must show "Football data
+  provided by the Football-Data.org API" (Phase 7).
+- [x] **Odds API usage log persisted:** `odds_api_usage` table (user-approved schema, 2026-11-27).
+- [x] **GitHub Actions minutes:** estimate and options in `docs/schedule.md`.
+- [x] **Kalshi rate limit** recorded in `docs/sources.md` (no number published for unauthenticated calls).
+- [x] **football-data.co.uk is in no scheduled job** (owner decision 2026-11-27, its terms); history
+  refreshes stay manual (`python -m oddsmaker.ingest.football_data_uk`). No email needed.
+- [x] **DB path outside a checkout:** `DATABASE_URL` in production; `ODDSMAKER_DATA_DIR` overrides `data/`.
+- [x] **Postgres check of `jobs/validate.py`:** check 2 subquery alias, check 4b overround in Python (no
+  `ROUND(double, int)` in Postgres), check 5 UTC date via `AT TIME ZONE 'UTC'`, check 7 checks the column is
+  timestamptz on Postgres, check 8b binds datetimes (not text) on Postgres. Not yet run against Supabase:
+  see "Open after Phase 6".
+- [x] Results for live matches: the daily job's fixtures step (yesterday through +10 days) and the
+  morning-after job fill scores; models refit on every pricing run.
+- [x] **Settle job** (`jobs/settle.py`): result, CLV against the last sharp snapshot before kickoff and after the
+  prediction (Shin, Pinnacle then Kalshi), closing_price from the same book. Idempotent.
+- [x] Check 6 (xG) is a WARN while no Understat rows exist, so the daily `--strict` run doesn't fail every day.
+
+## Open after Phase 6
+- [x] **Copied to Supabase (2026-11-28):** all 13 tables, row counts equal (127,555 odds snapshots, 16,767
+  matches), sequences reset. `validate` on Postgres gives the same result as on SQLite for every check, and the
+  three gates and a `job_state` write work there.
+- [ ] **CLV coverage:** picks made at the last pre-kickoff tick have no later snapshot, so their CLV stays NULL by
+  design (the rule above). Only picks made earlier (opening pull, earlier ticks) get CLV. Report CLV coverage
+  with the CLV figures (Phase 7 track record).
+- [x] **Groq low effort** measured 2026-11-28 on the same 9 EPL previews: low 2,624 tokens/match, 53/83 quotes
+  verified; medium 4,311 tokens/match, 53/86. Production uses low (`docs/schedule.md`).
+- [ ] Re-check quote verification rates after the first few weeks of production runs.
+- [ ] **Scheduled runs can be late or dropped** under GitHub load. The tick decides on its scheduled slot and
+  catches up a dropped window 20-45 min before kickoff; a window missed entirely has no closing line.
+- [ ] **Phase 7 site: read injuries by team, as of kickoff, not by `match_id`.** Team-news / ESPN rows are a
+  per-team change log (a row only when status, importance or verification changes, Phase 5 design), so an
+  absence that started before one fixture has no row with the next fixture's `match_id`. News holds already
+  read them by team and time (`pricing/news_hold.news_events`). (data-validator, Phase 6.)
+- [ ] **`applied` flips between team-news runs** (47 groups locally): the same status re-stored because the
+  quote verified in one run and not in the next. Each flip is a real change in evidence; the digest dedupe now
+  limits re-reads to changed previews. Revisit if it shows on the site.
 - [ ] Low priority: cache 404s for a day (`ingest/http.py`); pin dependency versions or add a lock file.
+- [ ] Optional: a CI workflow running `pytest` / `ruff` on push (costs Actions minutes on a private repo).

@@ -10,6 +10,10 @@ squad of the team it names).
 
 Any failure (network, schema change, unmapped club) gives None for that team: the check is then
 skipped for it ("unchecked"), never a reason to drop records.
+
+A cached squad can miss a new signing, so before a record is dropped for a player who is not in
+it, the team-news agent calls ``refresh``: the squad is fetched again from the network, bypassing
+the cache, at most once per team per run (Phase 6).
 """
 
 from __future__ import annotations
@@ -34,9 +38,16 @@ class Squads:
         self._fpl: dict[str, list[str]] | None = None
         self._espn_ids: dict[str, dict[str, str]] = {}  # league -> team_id -> ESPN id
         self._cache: dict[tuple[str, str], list[str] | None] = {}
+        self._refreshed: set[tuple[str, str]] = set()
+        self._fpl_fresh = False  # True once the FPL feed was refetched this run
 
     # -- EPL: FPL ---------------------------------------------------------------------------
-    def _fpl_squads(self) -> dict[str, list[str]]:
+    def _fpl_squads(self, fresh: bool = False) -> dict[str, list[str]]:
+        prev = self._fpl
+        if fresh and not self._fpl_fresh:
+            self._fpl_fresh, self._fpl = True, None
+        else:
+            fresh = False
         if self._fpl is None:
             self._fpl = {}
             try:
@@ -44,8 +55,9 @@ class Squads:
                     from oddsmaker.ingest.fpl_injuries import make_client
 
                     self._fpl_client = make_client()
+                extra = {"use_cache": False} if fresh else {}
                 data = self._fpl_client.get_json("/bootstrap-static/",
-                                                 max_age=timedelta(hours=1))
+                                                 max_age=timedelta(hours=1), **extra)
                 clubs = {t["id"]: self.resolver.resolve("fpl", t["name"], "EPL")
                          for t in data.get("teams", [])}
                 for p in data.get("elements", []):
@@ -57,6 +69,8 @@ class Squads:
                         n for n in (full, p.get("web_name")) if n)
             except (ApiError, KeyError, TypeError, ValueError) as exc:
                 log.warning("FPL squads unavailable: %s", exc)
+            if fresh and not self._fpl and prev:
+                self._fpl = prev  # the refetch failed: keep the squads we had
         return self._fpl
 
     # -- other leagues: ESPN ------------------------------------------------------------------
@@ -81,15 +95,16 @@ class Squads:
             self._espn_ids[league] = ids
         return self._espn_ids[league]
 
-    def _espn_roster(self, league: str, team_id: str) -> list[str] | None:
+    def _espn_roster(self, league: str, team_id: str, fresh: bool = False) -> list[str] | None:
         espn_id = self._espn_team_ids(league).get(team_id)
         if espn_id is None:
             log.warning("no ESPN id for %s (%s); squad check skipped", team_id, league)
             return None
         slug = LEAGUES[league].espn
         try:
+            extra = {"use_cache": False} if fresh else {}
             data = self._espn().get_json(f"/{slug}/teams/{espn_id}/roster",
-                                         max_age=timedelta(days=1))
+                                         max_age=timedelta(days=1), **extra)
             names = []
             for a in data.get("athletes") or []:
                 names += [n for n in (a.get("displayName"), a.get("fullName")) if n]
@@ -107,4 +122,22 @@ class Squads:
                 self._cache[key] = self._fpl_squads().get(team_id) or None
             else:
                 self._cache[key] = self._espn_roster(league, team_id)
+        return self._cache[key]
+
+    def refresh(self, league: str, team_id: str) -> list[str] | None:
+        """Refetch the team's squad from the network (once per team per run) and return it.
+
+        If the refetch fails, the earlier squad stands."""
+        key = (league, team_id)
+        if key in self._refreshed:
+            return self._cache.get(key)
+        self._refreshed.add(key)
+        old = self.players(league, team_id)
+        if league == "EPL":
+            new = self._fpl_squads(fresh=True).get(team_id) or None
+        else:
+            new = self._espn_roster(league, team_id, fresh=True)
+        log.info("squad %s %s refetched: %s players (was %s)", league, team_id,
+                 len(new) if new else "unknown", len(old) if old else "unknown")
+        self._cache[key] = new or old
         return self._cache[key]

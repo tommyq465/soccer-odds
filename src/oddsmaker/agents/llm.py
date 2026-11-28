@@ -5,8 +5,10 @@
 - Every call asks for JSON matching a pydantic model. The reply is parsed and validated with
   pydantic, then with an optional agent-specific ``check`` (returns a list of problems). Any
   failure is sent back to the model as feedback and the call is retried, up to ``max_attempts``.
-- Every attempt is logged (tokens, estimated cost, outcome) to ``data/llm_usage.jsonl`` and the
-  Python log. The API key is a SecretStr: it is passed to the SDK client and never printed.
+- Every attempt is logged (tokens, estimated cost, outcome) to the ``llm_usage`` table (Phase 6:
+  GitHub runners keep no files, and the Groq daily budget guard sums it) and the Python log.
+  Tests log to a JSONL file or nowhere instead. The API key is a SecretStr: it is passed to
+  the SDK client and never printed.
 - Agents return JSON only. They never touch the database; deterministic code validates the
   parsed output and writes it.
 
@@ -21,7 +23,7 @@ import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol, TypeVar
 
@@ -162,9 +164,11 @@ class GroqProvider:
     - max_completion_tokens is set explicitly (the default, 1024, is too low with reasoning);
       include_reasoning=false (reasoning is still generated and counted, just not returned).
     Rate limits are enforced client-side: a 60-second sliding window of actual tokens and
-    requests (waits before a call that would exceed ``tpm``/``rpm``), a daily budget checked
-    against data/llm_usage.jsonl (refuses beyond ``tpd``), and HTTP 429 handled with Groq's
-    retry-after header. The key is sent only in the Authorization header and never logged.
+    requests (waits before a call that would exceed ``tpm``/``rpm``), a daily budget per model
+    (Groq gives each model its own quota) checked against the last 24 h of the usage log
+    (``tokens_used(model)``: the llm_usage table in production; refuses beyond ``tpd``), and
+    HTTP 429 handled with Groq's retry-after header. The key is sent only in the Authorization
+    header and never logged.
     """
 
     name = "groq"
@@ -172,8 +176,9 @@ class GroqProvider:
     MAX_RETRY_WAIT = 120.0  # seconds; a longer retry-after fails the call instead of sleeping
 
     def __init__(self, api_key: str, tpm: int = 8000, rpm: int = 30, tpd: int = 200_000,
-                 reasoning_effort: str = "medium", max_completion_tokens: int = 4096,
-                 usage_log: Path | None = None, sleep=None, clock=None, session=None):
+                 reasoning_effort: str = "low", max_completion_tokens: int = 4096,
+                 tokens_used: Callable[[str], int] | None = None, sleep=None, clock=None,
+                 session=None):
         import time
 
         import requests
@@ -185,7 +190,11 @@ class GroqProvider:
         self.tpm, self.rpm, self.tpd = tpm, rpm, tpd
         self.reasoning_effort = reasoning_effort
         self.max_completion_tokens = max_completion_tokens
-        self.usage_log = usage_log if usage_log is not None else USAGE_LOG
+        # model -> tokens used in the last 24 h. Required: a guard that silently read 0 would
+        # let a fresh runner overrun the daily quota.
+        if tokens_used is None:
+            raise ValueError("GroqProvider needs tokens_used (the usage-log reader)")
+        self._tokens_used = tokens_used
         self._sleep = sleep or time.sleep
         self._clock = clock or time.monotonic
         self._window: list[tuple[float, int]] = []  # (time, tokens) of recent calls
@@ -195,22 +204,12 @@ class GroqProvider:
     def __repr__(self) -> str:  # never show the key
         return f"GroqProvider(tpm={self.tpm}, rpm={self.rpm}, tpd={self.tpd})"
 
-    def tokens_today(self) -> int:
-        """Groq tokens logged in the last 24 h (all processes), from the usage log."""
-        if not self.usage_log or not Path(self.usage_log).exists():
-            return 0
-        cutoff = datetime.now(UTC).timestamp() - 86400
-        total = 0
-        with open(self.usage_log, encoding="utf-8") as f:
-            for line in f:
-                try:
-                    e = json.loads(line)
-                except ValueError:
-                    continue
-                if e.get("provider") == "groq" and datetime.fromisoformat(
-                        e["at"]).timestamp() >= cutoff:
-                    total += int(e.get("input_tokens") or 0) + int(e.get("output_tokens") or 0)
-        return total
+    def tokens_today(self, model: str) -> int:
+        """This model's Groq tokens in the last 24 h (all processes and runners)."""
+        return int(self._tokens_used(model))
+
+    def tokens_left(self, model: str) -> int:
+        return self.tpd - self.tokens_today(model)
 
     def _wait_for_capacity(self, estimate: int) -> None:
         while True:
@@ -229,8 +228,9 @@ class GroqProvider:
         msgs[0] = {"role": "user", "content": f"{system}\n\n{msgs[0]['content']}"}
         prompt_chars = sum(len(m["content"]) for m in msgs)
         estimate = prompt_chars // 3 + self._expected_completion
-        if self.tokens_today() + estimate > self.tpd:
-            raise RuntimeError(f"Groq daily token budget ({self.tpd}) would be exceeded")
+        if self.tokens_today(model) + estimate > self.tpd:
+            raise RuntimeError(f"Groq daily token budget ({self.tpd}) for {model} would be "
+                               "exceeded")
         body = {"model": model, "messages": msgs, "temperature": 0,
                 "max_completion_tokens": min(max_tokens, self.max_completion_tokens),
                 "include_reasoning": False, "reasoning_effort": self.reasoning_effort,
@@ -300,9 +300,30 @@ class CallResult:
 class LLM:
     provider: Provider
     model: str
-    usage_log: Path | None = USAGE_LOG
+    usage_log: Path | None = USAGE_LOG  # JSONL file log (tests / local); None = no file
     max_tokens: int = 16000
     calls: list[dict] = field(default_factory=list)  # one entry per attempt (this process)
+    usage_engine: Any = None  # SQLAlchemy engine: log to the llm_usage table (production)
+    fallback_model: str | None = None  # same provider, its own daily quota (Groq)
+
+    def ensure_budget(self, estimate: int) -> bool:
+        """Pick a model with at least ``estimate`` tokens left today; False = none has.
+
+        Only providers with a daily quota (``tokens_left``) are checked. The primary model is
+        preferred and the fallback used while the primary is low; the choice sticks for later
+        calls in this process.
+        """
+        left = getattr(self.provider, "tokens_left", None)
+        if left is None:
+            return True
+        for m in dict.fromkeys(x for x in (self.model, self.fallback_model) if x):
+            if left(m) >= estimate:
+                if m != self.model:
+                    log.warning("llm: %s has under %d tokens left today; switching to %s",
+                                self.model, estimate, m)
+                    self.model = m
+                return True
+        return False
 
     def ask(self, agent: str, system: str, user: str, schema: type[T],
             check: Callable[[T], list[str]] | None = None, max_attempts: int = 3) -> CallResult:
@@ -375,6 +396,10 @@ class LLM:
                  reply.input_tokens, reply.output_tokens,
                  "n/a" if cost is None else f"${cost:.5f}",
                  "ok" if not problems else f"rejected ({len(problems)} problems)")
+        if self.usage_engine is not None:
+            from oddsmaker.db.state import record_llm_usage
+
+            record_llm_usage(self.usage_engine, entry)
         if self.usage_log is not None:
             self.usage_log.parent.mkdir(parents=True, exist_ok=True)
             with self.usage_log.open("a", encoding="utf-8") as f:
@@ -384,9 +409,21 @@ class LLM:
         return sum(c["cost_usd"] or 0.0 for c in self.calls)
 
 
-def get_llm(provider: Provider | None = None) -> LLM:
-    """The configured LLM. Pass ``provider`` to inject a fake in tests."""
+def get_llm(provider: Provider | None = None, engine=None) -> LLM:
+    """The configured LLM, logging usage to the database's llm_usage table. Pass ``provider``
+    to inject a fake in tests."""
+    from oddsmaker.db.schema import create_all
+    from oddsmaker.db.session import get_engine
+    from oddsmaker.db.state import llm_tokens_since
+
     s = get_settings()
+    engine = engine or get_engine()
+    create_all(engine)
+
+    def groq_tokens_used(model: str) -> int:
+        return llm_tokens_since(engine, "groq", model, datetime.now(UTC) - timedelta(hours=24))
+
+    fallback = None
     if provider is None:
         if s.llm_provider == "anthropic":
             key = s.anthropic_api_key.get_secret_value() if s.anthropic_api_key else None
@@ -397,11 +434,13 @@ def get_llm(provider: Provider | None = None) -> LLM:
             provider = GroqProvider(
                 s.groq_api_key.get_secret_value() if s.groq_api_key else "",
                 tpm=s.groq_tpm, rpm=s.groq_rpm, tpd=s.groq_tpd,
-                reasoning_effort=s.groq_reasoning_effort)
+                reasoning_effort=s.groq_reasoning_effort, tokens_used=groq_tokens_used)
+            fallback = s.groq_fallback_model or None
         else:
             raise ValueError(f"LLM_PROVIDER must be 'anthropic', 'ollama' or 'groq', not "
                              f"{s.llm_provider!r}")
-    return LLM(provider, s.llm_model)
+    return LLM(provider, s.llm_model, usage_log=None, usage_engine=engine,
+               fallback_model=fallback)
 
 
 # --- grounding check shared by agents --------------------------------------------------------

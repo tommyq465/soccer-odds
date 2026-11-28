@@ -51,12 +51,22 @@ def create_all(engine: Engine) -> list[str]:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Create the oddsmaker database tables.")
     parser.add_argument("--database-url", help="Override DATABASE_URL from .env")
+    parser.add_argument("--import-usage-logs", action="store_true",
+                        help="copy data/llm_usage.jsonl and data/odds_api_usage.jsonl into their "
+                             "tables (only into empty tables)")
     args = parser.parse_args(argv)
 
     engine = get_engine(args.database_url)
     tables = create_all(engine)
     print(f"Database: {engine.url.render_as_string(hide_password=True)}")
     print(f"Tables ({len(tables)}): {', '.join(tables)}")
+    if args.import_usage_logs:
+        from oddsmaker.config import DATA_DIR
+        from oddsmaker.db.state import import_usage_logs
+
+        n = import_usage_logs(engine, DATA_DIR / "llm_usage.jsonl",
+                              DATA_DIR / "odds_api_usage.jsonl")
+        print(f"Imported usage log rows: {n}")
 
 
 if __name__ == "__main__":

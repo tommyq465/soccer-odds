@@ -68,6 +68,23 @@ def expected_teams(league: str) -> int:
     return 18 if league in ("BUN", "LIGUE1") else 20
 
 
+def _utc_date(engine: Engine, col: str) -> str:
+    """SQL for the UTC calendar date of a timestamp column (Postgres: independent of the
+    session time zone; SQLite: the stored text is already UTC)."""
+    if engine.dialect.name == "postgresql":
+        return f"CAST(({col} AT TIME ZONE 'UTC') AS DATE)"
+    return f"DATE({col})"
+
+
+def _ts_param(engine: Engine, dt: datetime):
+    """A timestamp bind parameter: SQLite compares the stored UTC text, so pass the same text;
+    Postgres gets the tz-aware datetime itself (a text literal would be read in the session's
+    time zone)."""
+    if engine.dialect.name == "sqlite":
+        return dt.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S")
+    return dt
+
+
 def _q(engine: Engine, sql: str, **params) -> list[tuple]:
     with engine.connect() as c:
         return [tuple(r) for r in c.execute(text(sql), params)]
@@ -98,7 +115,8 @@ def check_teams_current(engine: Engine) -> Check:
     rows = _q(engine, """
         SELECT league, COUNT(DISTINCT t) FROM (
           SELECT league, home_id AS t FROM matches WHERE season = :s
-          UNION SELECT league, away_id FROM matches WHERE season = :s) GROUP BY league""", s=cur)
+          UNION SELECT league, away_id FROM matches WHERE season = :s) AS sides
+        GROUP BY league""", s=cur)
     if not rows:
         return Check("2. teams in current season", "SKIP", 0, f"no matches for {cur}")
     bad = [(lg, n, expected_teams(lg)) for lg, n in rows if n != expected_teams(lg)]
@@ -156,6 +174,15 @@ def _check_live_names(resolver) -> list[str]:
                 if m.get("yes_sub_title") and m["yes_sub_title"] != "Tie":
                     resolver.resolve("kalshi", m["yes_sub_title"], lg)
             seen.append("kalshi")
+    for path in sorted((api / "espn_rosters").glob("*_teams-*.json")):  # ingest/squads.py
+        lg = by_espn.get(path.name.split("_teams")[0])
+        try:
+            teams = (load(path) or {})["sports"][0]["leagues"][0]["teams"]
+        except (KeyError, IndexError, TypeError):
+            continue
+        for t in teams:
+            resolver.resolve("espn", (t.get("team") or {}).get("displayName", ""), lg)
+        seen.append("espn")
     for path in sorted((api / "fpl").glob("bootstrap-static*.json")):
         for t in (load(path) or {}).get("teams", []):
             resolver.resolve("fpl", t.get("name", ""), "EPL")
@@ -213,10 +240,11 @@ def check_odds_range(engine: Engine) -> Check:
 
 
 def check_overround(engine: Engine) -> Check:
-    rows = _q(engine, """
-        SELECT o.id, m.league, m.season, o.bookmaker, o.kind, o.home, o.draw, o.away,
-               ROUND(1.0/o.home + 1.0/o.draw + 1.0/o.away, 4) AS ovr
-        FROM odds_snapshots o JOIN matches m ON m.id = o.match_id""")
+    # Overround computed in Python: Postgres has no ROUND(double precision, int).
+    rows = [r + (round(1.0 / r[5] + 1.0 / r[6] + 1.0 / r[7], 4),) for r in _q(engine, """
+        SELECT o.id, m.league, m.season, o.bookmaker, o.kind, o.home, o.draw, o.away
+        FROM odds_snapshots o JOIN matches m ON m.id = o.match_id
+        WHERE o.home > 0 AND o.draw > 0 AND o.away > 0""")]
     bad = []
     spec_bad = 0  # against the agent spec's flat bounds (1.00-1.15; Pinnacle 1.01-1.06)
     for r in rows:
@@ -252,9 +280,10 @@ def check_duplicates(engine: Engine) -> Check:
     odds = _q(engine, """
         SELECT match_id, source, bookmaker, kind, taken_at, COUNT(*) FROM odds_snapshots
         GROUP BY match_id, source, bookmaker, kind, taken_at HAVING COUNT(*) > 1""")
-    matches = _q(engine, """
-        SELECT league, DATE(kickoff_utc), home_id, away_id, COUNT(*) FROM matches
-        GROUP BY league, DATE(kickoff_utc), home_id, away_id HAVING COUNT(*) > 1""")
+    day = _utc_date(engine, "kickoff_utc")
+    matches = _q(engine, f"""
+        SELECT league, {day}, home_id, away_id, COUNT(*) FROM matches
+        GROUP BY league, {day}, home_id, away_id HAVING COUNT(*) > 1""")
     rows = [("odds",) + r for r in odds] + [("match",) + r for r in matches]
     return Check("5. duplicates", "FAIL" if rows else "PASS", len(rows), "", rows[:MAX_ROWS])
 
@@ -270,10 +299,21 @@ def check_xg_coverage(engine: Engine) -> Check:
     cov = with_xg / total if total else 0.0
     low = [(lg, se, n, k, f"{k / n:.0%}") for lg, se, n, k in rows if k / n < XG_MIN_COVERAGE]
     by_source = dict(_q(engine, "SELECT source, COUNT(*) FROM match_xg GROUP BY source"))
-    return Check("6. xG coverage >= 95%", "PASS" if cov >= XG_MIN_COVERAGE else "FAIL",
-                 total - with_xg,
-                 f"{with_xg}/{total} finished matches = {cov:.1%}; rows by source: {by_source}",
-                 low[:MAX_ROWS])
+    status = "PASS" if cov >= XG_MIN_COVERAGE else "FAIL"
+    detail = f"{with_xg}/{total} finished matches = {cov:.1%}; rows by source: {by_source}"
+    if status == "FAIL" and "understat" not in by_source:
+        detail += f"; {KNOWN_FAILURE_NOTE}"
+    return Check("6. xG coverage >= 95%", status, total - with_xg, detail, low[:MAX_ROWS])
+
+
+KNOWN_FAILURE_NOTE = "KNOWN: Understat backfill blocked (docs/TODO.md)"
+
+
+def is_known_failure(c: Check) -> bool:
+    """A FAIL that is already tracked in docs/TODO.md: the scheduled run reports it but does
+    not open an issue or call the data-QA agent for it. Only check 6 while no Understat rows
+    exist at all; any other FAIL, or a short coverage once Understat data exists, still counts."""
+    return c.status == "FAIL" and c.name.startswith("6.") and KNOWN_FAILURE_NOTE in c.detail
 
 
 def check_consistency(engine: Engine) -> Check:
@@ -290,6 +330,13 @@ def check_consistency(engine: Engine) -> Check:
 
     from oddsmaker.db.models import Match
 
+    if engine.dialect.name == "postgresql":
+        # Postgres stores timestamptz (an absolute instant), so a local-time write is impossible
+        # once the column has that type; check the type itself.
+        bad += [("kickoff_utc column is not timestamptz",) + r for r in _q(engine, """
+            SELECT table_name, column_name, data_type FROM information_schema.columns
+            WHERE table_name = 'matches' AND column_name = 'kickoff_utc'
+              AND data_type != 'timestamp with time zone'""")]
     if engine.dialect.name == "sqlite":
         # UTCDateTime writes UTC as 'YYYY-MM-DD HH:MM:SS.ffffff' (26 chars, no offset); anything
         # else was written around the ORM and may be local time.
@@ -363,18 +410,19 @@ def check_live_freshness(engine: Engine) -> Check:
     def ts(v):
         return None if v is None else datetime.fromisoformat(str(v)).replace(tzinfo=UTC)
 
-    fmt = "%Y-%m-%d %H:%M:%S"
+    def at(dt):
+        return _ts_param(engine, dt)
+
     soon = _q(engine, """
         SELECT m.id, m.league, m.kickoff_utc,
                (SELECT COUNT(*) FROM odds_snapshots o
                 WHERE o.match_id = m.id AND o.source = 'odds_api') AS n
         FROM matches m WHERE m.status = 'scheduled' AND m.kickoff_utc > :now
-          AND m.kickoff_utc <= :end""", now=now.strftime(fmt),
-              end=(now + timedelta(hours=72)).strftime(fmt))
+          AND m.kickoff_utc <= :end""", now=at(now), end=at(now + timedelta(hours=72)))
     missing_odds = [("no odds_api snapshot", r[0], r[1], str(r[2])) for r in soon if not r[3]]
     stale_fixtures = [("still scheduled after kickoff", r[0], r[1], str(r[2])) for r in _q(
         engine, "SELECT id, league, kickoff_utc FROM matches WHERE status = 'scheduled' "
-                "AND kickoff_utc < :t", t=(now - timedelta(hours=3)).strftime(fmt))]
+                "AND kickoff_utc < :t", t=at(now - timedelta(hours=3)))]
     last_kalshi = ts(_q(engine, "SELECT MAX(taken_at) FROM odds_snapshots "
                                 "WHERE source = 'kalshi'")[0][0])
     last_inj = ts(_q(engine, "SELECT MAX(taken_at) FROM injuries")[0][0])
@@ -427,6 +475,8 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Validate the oddsmaker database (read-only).")
     parser.add_argument("--database-url")
     parser.add_argument("--strict", action="store_true", help="exit 1 if any check FAILs")
+    parser.add_argument("--no-apply", action="store_true",
+                        help="with --qa: propose aliases only, never edit config/teams.yaml")
     parser.add_argument("--qa", action="store_true",
                         help="on FAIL, run the data-QA agent (LLM; writes reports/qa/<date>.md)")
     args = parser.parse_args(argv)
@@ -435,8 +485,11 @@ def main(argv: list[str] | None = None) -> None:
     print(format_report(results))
     if args.qa and any(c.status == "FAIL" for c in results):
         from oddsmaker.agents import data_qa
+        from oddsmaker.db.schema import create_all
+        from oddsmaker.db.state import DbState
 
-        data_qa.run(results)
+        create_all(engine)
+        data_qa.run(results, state=DbState(engine), auto_apply=not args.no_apply)
     if args.strict and any(c.status == "FAIL" for c in results):
         sys.exit(1)
 

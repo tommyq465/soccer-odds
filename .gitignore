@@ -24,6 +24,9 @@ dist/
 .coverage
 htmlcov/
 
+# Browser-test screenshots and logs (Playwright MCP)
+.playwright-mcp/
+
 # Editors / OS
 .vscode/
 .idea/

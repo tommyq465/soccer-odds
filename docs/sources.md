@@ -142,3 +142,20 @@ below are from reading each site's robots.txt and terms on 2026-11-19 (via a web
 | LaLiga official | LALIGA | `Crawl-delay: 30` | personal, non-commercial use only | no injury page found |
 | Ligue 1 / Lega Serie A official | LIGUE1 / SERIEA | allowed | reproduction needs written authorisation (Ligue 1); Serie A terms not retrieved | no injury page found |
 | Premier Injuries, Transfermarkt, BBC Sport | - | could not be read (HTTP 403 / fetch refused) | unknown | not proposed |
+
+## Website display (Phase 7, owner decision 2026-11-28)
+
+The Streamlit site shows Sports Mole and ESPN injury facts (extracted facts only, each with a link to its source)
+next to FPL data. Sports Mole's terms allow use "only for personal, private, and non-commercial purposes" and ban
+reproduction, and ESPN's terms for public display were never checked (free-tier-guard M1, 2026-11-28).
+
+**Decision (owner, 2026-11-28):** the Streamlit Community Cloud app is **private**, viewable only by people the
+owner invites by email (the owner, the course professor and the TA), so the site stays personal and
+non-commercial (a university project). Conditions:
+- No public link: the app's sharing setting stays "only specific people", and no one is invited beyond the
+  course staff without re-checking these terms first.
+- The site still never shows article text: only player, status, a short reason (<= 80 chars), expected return
+  and a credit link (`config/news_sources.yaml` storage rule).
+- Making the app public would need a new decision: drop the Sports Mole / ESPN facts (show FPL only), or get
+  permission from Sports Mole and check ESPN's terms. Odds shown from The Odds API and Kalshi would also need
+  their terms checked for public display.

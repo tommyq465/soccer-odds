@@ -1,0 +1,128 @@
+# Website (Phase 7)
+
+Streamlit app in `app/` (entry point `app/streamlit_app.py`), hosted free on Streamlit Community
+Cloud. It reads only our Supabase database, through a read-only role, and makes no other network
+calls. Database reads are cached for 5 minutes (`webui.CACHE_TTL`).
+
+| Page | Shows |
+|---|---|
+| Value bets | current, unheld value bets: match, pick, fair odds, best Indiana price and book, edge, quarter-Kelly stake, age of the deciding sharp price |
+| Matches | league tabs, American/decimal toggle; per match fair odds / best price (book) / edge with a green tag at or above MIN_EV and a "held" tag; details: every book's price, line movement, injuries as of kickoff (shown records only, credited), news holds, review-agent sentence |
+| Track record | picks made since the 2026-11-16 freeze (each match + outcome once): ROI flat and quarter-Kelly, average CLV with coverage, beat-the-close rate, calibration of picks and of all fair odds |
+| How it works | fair odds, Shin devig, edge, CLV, why w = 0, the three AI agents |
+
+Footer on every page: 21+, 1-800-GAMBLER, "For information only, not betting advice.", and
+"Football data provided by the Football-Data.org API." (football-data.org terms).
+
+Files: `app/webdata.py` (all queries, no Streamlit, tested in `tests/test_site.py`),
+`app/webui.py` (engine, caching, formatting, footer), `app/views/*.py` (pages),
+`app/requirements.txt` (slim dependency list Streamlit Cloud installs),
+`.streamlit/config.toml` (hides error details from visitors), `app/check_readonly.py`.
+
+## 1. Create the read-only database role (you, once)
+
+In the Supabase dashboard: your project, **SQL Editor**, **New query**. Pick a long password
+of letters and digits only (e.g. 32 characters from a password manager), put it in place of
+`CHANGE_ME` below, and run:
+
+```sql
+create role site_reader with login password 'CHANGE_ME' connection limit 5;
+alter role site_reader set default_transaction_read_only = on;
+alter role site_reader set statement_timeout = '15s';
+grant usage on schema public to site_reader;
+grant select on all tables in schema public to site_reader;
+-- tables the jobs create later (e.g. pick_explanations, on the first weekly review) too
+alter default privileges for role postgres in schema public grant select on tables to site_reader;
+```
+
+Then **delete that query from the SQL Editor's saved snippets/history** so the password is not
+kept there.
+
+Check whether row-level security is on for any table (normally it is not, since the jobs
+created the tables through SQLAlchemy):
+
+```sql
+select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
+where n.nspname = 'public' and c.relkind = 'r' and c.relrowsecurity;
+```
+
+If it lists tables, the site sees no rows in them until you add, per table:
+`create policy site_read on public.<table> for select to site_reader using (true);`
+
+Also check Supabase's own API roles (free-tier-guard H1, 2026-11-28). The owner disabled the
+Data API when creating the project; these queries confirm it stays harmless. Supabase can give `anon` and
+`authenticated` full rights on new public tables, and without RLS anyone holding the project URL and
+anon key could then read and write our tables through the Data API. We never use that API:
+
+```sql
+select grantee, table_name, privilege_type from information_schema.role_table_grants
+where table_schema = 'public' and grantee in ('anon', 'authenticated');
+```
+
+If it returns rows, remove those rights (the jobs connect as `postgres` and are not affected):
+
+```sql
+revoke all on all tables in schema public from anon, authenticated;
+revoke all on all sequences in schema public from anon, authenticated;
+alter default privileges for role postgres in schema public
+  revoke all on tables from anon, authenticated;
+```
+
+(Or switch the Data API off under Project Settings > Data API.)
+
+## 2. Build the connection string (you)
+
+Supabase dashboard, **Connect** (top bar), **Transaction pooler**. Copy that URI and change two
+things: the user `postgres.<project-ref>` becomes `site_reader.<project-ref>`, and the password
+becomes the one you chose. It looks like:
+
+```
+postgresql://site_reader.<project-ref>:<password>@<pooler-host>:6543/postgres
+```
+
+## 3. Test it locally (you, optional but recommended)
+
+1. Copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.toml` (gitignored) and put the
+   URL from step 2 in it.
+2. `python app/check_readonly.py`: it should print row counts, "write refused as expected"
+   and `PASS`. It never prints the URL.
+3. `streamlit run app/streamlit_app.py` and open the address it prints.
+
+## 4. Deploy on Streamlit Community Cloud (you)
+
+1. Push the branch with `app/` to GitHub (`main`).
+2. Go to https://share.streamlit.io and sign in with GitHub (authorize access to the repo; for a
+   private repo Streamlit asks for private-repo access).
+3. **Create app**, **Deploy from GitHub** (made private in step 6): repository = this repo, branch = `main`,
+   main file path = `app/streamlit_app.py`. Optionally pick a subdomain.
+4. **Advanced settings**: Python version **3.12**; in **Secrets** paste:
+   ```toml
+   [database]
+   url = "postgresql://site_reader.<project-ref>:<password>@<pooler-host>:6543/postgres"
+   ```
+5. **Deploy**. The first build installs `app/requirements.txt` (a few minutes). Later pushes to
+   `main` redeploy automatically.
+6. **Make the app private** (owner decision 2026-11-28, `docs/sources.md` "Website display"): in
+   the app's **Settings > Sharing**, set "Who can view this app" to **Only specific people**, and
+   invite by email only the course professor and the TA. They sign in with that email to view it.
+   Never switch it to public without the new decision described in `docs/sources.md`.
+7. Open the app and check each page. If a page says the database is not configured, recheck the
+   Secrets box (Settings > Secrets in the app's menu).
+
+Notes: the free plan puts an app to sleep after a period without visitors; the next visitor wakes
+it (about 30 s). The site's database URL is only in Streamlit's secret store and your local
+gitignored `secrets.toml`; never in `.env`, the repo or GitHub Actions.
+
+## Design notes
+
+- Read-only twice over: the role has only SELECT (and read-only transactions by default), and the
+  engine opens every transaction READ ONLY (`postgresql_readonly`).
+- The site never imports the model stack: holds are read from stored `news_holds` rows (a pick is
+  held when a stored hold for its match has `event_at` after the pick's `sharp_taken_at`, the
+  `news_hold.events_after` rule); best prices use the latest Odds API pull and the validator's
+  overround bounds, as `price_upcoming` does.
+- Injuries are read by team and time, not by `match_id`. Team-news and ESPN rows older than 10
+  days before kickoff are not shown (those sources never write a "back fit" row when a player
+  drops out of the news); FPL rows have no cut-off (FPL writes an "available" row).
+- Review sentences come from `pick_explanations` (append-only, written by the weekly review after
+  its number check). Bets made since the last weekly run show "No explanation yet".

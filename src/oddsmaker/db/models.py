@@ -257,6 +257,23 @@ class Pick(Base):
     result: Mapped[str | None] = mapped_column(String(8))  # win | loss | void
 
 
+class PickExplanation(Base):
+    """The review agent's one-sentence explanation of a value bet, for the site.
+
+    Written by agents/review.py (weekly) after its number check passed; append-only (a later
+    review of the same pick adds a row, the site shows the newest). Added in Phase 7
+    (user-approved 2026-11-28).
+    """
+
+    __tablename__ = "pick_explanations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    pick_id: Mapped[int] = mapped_column(ForeignKey("picks.id"), index=True)
+    sentence: Mapped[str] = mapped_column(Text)
+    model: Mapped[str] = mapped_column(String(64))  # the LLM that wrote it
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
 # --- run state (Phase 6, user-approved 2026-11-27) ----------------------------------------------
 # GitHub Actions runners start empty, so usage logs and small run markers live in the database.
 

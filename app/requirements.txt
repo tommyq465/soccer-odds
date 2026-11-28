@@ -1,0 +1,13 @@
+# Dependencies for the website on Streamlit Community Cloud (it reads this file because it sits
+# next to the entry point app/streamlit_app.py). Deliberately slimmer than pyproject.toml: the
+# site imports only oddsmaker's config, DB models, players, pricing odds/params and the
+# validator's constants from the checkout (no model, scraping or LLM stack).
+streamlit>=1.67,<2  # tested with 1.67
+altair>=5
+pandas
+numpy
+sqlalchemy>=2.0
+psycopg[binary]>=3.1
+pydantic>=2
+python-dotenv
+pyyaml

@@ -15,7 +15,15 @@ from sqlalchemy import select
 from oddsmaker.agents import data_qa, review, team_news
 from oddsmaker.agents.llm import LLM, LLMError, RawReply, output_schema, ungrounded_numbers
 from oddsmaker.db.append_only import insert_lineups, insert_odds_snapshots
-from oddsmaker.db.models import Injury, Match, NewsHold, Pick, Prediction, Team
+from oddsmaker.db.models import (
+    Injury,
+    Match,
+    NewsHold,
+    Pick,
+    PickExplanation,
+    Prediction,
+    Team,
+)
 from oddsmaker.db.schema import create_all
 from oddsmaker.db.session import get_engine, session_scope
 from oddsmaker.features import live
@@ -559,6 +567,9 @@ def test_review_rejects_ungrounded_numbers_and_writes_report(priced, tmp_path):
     text = path.read_text(encoding="utf-8")
     assert "edge of " + b["edge"] in text and "There were no value bets" not in text
     assert "1-800-GAMBLER" in text and path.name == "2026-11-20.md"
+    with session_scope(priced) as s:  # the checked sentence is stored for the site
+        (e,) = s.scalars(select(PickExplanation)).all()
+    assert e.pick_id == b["pick_id"] and "edge of " + b["edge"] in e.sentence
 
 
 def test_review_says_plainly_when_there_were_no_value_bets(engine, tmp_path):

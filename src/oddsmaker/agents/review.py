@@ -35,7 +35,15 @@ from sqlalchemy.orm import Session
 from oddsmaker.agents.llm import LLM, LLMError, get_llm, ungrounded_numbers
 from oddsmaker.backtest.metrics import outcome_index, rps
 from oddsmaker.config import REPO_ROOT
-from oddsmaker.db.models import Match, NewsHold, OddsSnapshot, Pick, Prediction, Team
+from oddsmaker.db.models import (
+    Match,
+    NewsHold,
+    OddsSnapshot,
+    Pick,
+    PickExplanation,
+    Prediction,
+    Team,
+)
 from oddsmaker.pricing.devig import devig
 from oddsmaker.pricing.news_hold import current_bets
 from oddsmaker.pricing.odds import decimal_to_american, fair_american, format_american
@@ -319,6 +327,24 @@ def render(now: datetime, fig: Figures, review: ReviewOutput | None, error: str 
     return "\n".join(lines)
 
 
+def store_explanations(engine, review: ReviewOutput, fig: Figures, model: str,
+                       now: datetime) -> int:
+    """Append the checked per-pick sentences to pick_explanations (the site reads them there).
+
+    Only sentences for this run's current value bets (not held ones) are stored; check_output
+    has already verified their numbers against the figures."""
+    from oddsmaker.db.session import session_scope
+
+    allowed = {b["pick_id"] for b in fig.bets}
+    rows = [PickExplanation(pick_id=s.pick_id, sentence=s.sentence.strip(), model=model[:64],
+                            created_at=now)
+            for s in review.pick_sentences if s.pick_id in allowed and s.sentence.strip()]
+    if rows:
+        with session_scope(engine) as s:
+            s.add_all(rows)
+    return len(rows)
+
+
 def run(days: int = 7, engine=None, now: datetime | None = None, llm: LLM | None = None,
         out_dir: Path = WEEKLY_DIR) -> Path:
     from oddsmaker.db.schema import create_all
@@ -343,6 +369,9 @@ def run(days: int = 7, engine=None, now: datetime | None = None, llm: LLM | None
     except LLMError as exc:
         error = str(exc)
         log.warning("review agent failed: %s", exc)
+    if review:
+        n = store_explanations(engine, review, fig, llm.model, now)
+        print(f"review: stored {n} pick explanations for the site")
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"{now:%Y-%m-%d}.md"
     path.write_text(render(now, fig, review, error, llm.total_cost(), llm.model),

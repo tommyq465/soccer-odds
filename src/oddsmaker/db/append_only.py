@@ -1,4 +1,5 @@
-"""Append-only enforcement for history tables (odds_snapshots, predictions, lineups).
+"""Append-only enforcement for history tables (odds_snapshots, predictions, lineups,
+pick_explanations).
 
 Two layers:
 1. Insert-only write helpers (`insert_odds_snapshots`, `insert_predictions`) that ingest jobs must
@@ -18,9 +19,9 @@ from sqlalchemy import event, inspect
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
-from oddsmaker.db.models import Lineup, OddsSnapshot, Prediction
+from oddsmaker.db.models import Lineup, OddsSnapshot, PickExplanation, Prediction
 
-APPEND_ONLY_MODELS = (OddsSnapshot, Prediction, Lineup)
+APPEND_ONLY_MODELS = (OddsSnapshot, Prediction, Lineup, PickExplanation)
 APPEND_ONLY_TABLES = frozenset(m.__tablename__ for m in APPEND_ONLY_MODELS)
 
 

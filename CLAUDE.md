@@ -92,6 +92,8 @@ tests/  reports/  docs/  .github/workflows/
   sharp_source, sharp_taken_at)`
 - `picks(id, prediction_id, outcome, bookmaker, price, ev, stake_frac, sharp_source, sharp_taken_at, p_sharp,
   closing_price, clv, result)` (the sharp price that judged the pick)
+- `pick_explanations(pick_id, sentence, model, created_at)` (append-only; weekly review's checked sentence per
+  value bet, read by the site; approved 2026-11-28)
 - Run state (Phase 6, approved 2026-11-27): `llm_usage` (one row per LLM call; Groq daily budget),
   `odds_api_usage` (x-requests-* per call; credit guard), `job_state(key, value, updated_at)` (team-news
   preview hashes, page-fetch dates, last runs, data-QA signature). GitHub runners keep no files.

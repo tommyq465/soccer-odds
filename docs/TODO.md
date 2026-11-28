@@ -98,7 +98,8 @@ Deferred items. Check this file at the start of every phase.
 - [x] **Deciding sharp price stored on each pick** (user decision 2026-11-19): `picks.sharp_source`,
   `sharp_taken_at`, `p_sharp`. EV and stake are recomputable from the DB (pick p_sharp + prediction p_model +
   the `:w=` in model_version); test `test_picks_can_be_recomputed_from_the_database_alone`.
-- [ ] **Phase 7 site: show "as of"** from `predictions.sharp_taken_at` next to the fair odds.
+- [x] **Phase 7 site: show "as of"**: match cards show the prediction's sharp source and age; value bets show
+  the age of the pick's deciding sharp price.
 - [ ] **CLV must use snapshots taken after the pick** (the last pre_close before kickoff, and after the
   prediction's created_at), or a pick made after the final pull gets zero CLV by construction.
 - [x] **MIN_EV source:** decided in Phase 5 (see above).
@@ -168,11 +169,11 @@ Deferred items. Check this file at the start of every phase.
 - [x] **Phase 6 schedule:** done (`docs/schedule.md`). Owner's change: team news runs once a day for the next
   36 h (not in the tick); the tick's news holds read the stored records. `validate --strict` (QA on FAIL)
   daily, `review` weekly. Re-extraction only when a preview's section changes (hash in `job_state`).
-- [ ] **Phase 7 site: credit sources.** Wherever a team-news fact appears, link its source: `credit_name` /
+- [x] **Phase 7 site: credit sources** (done: each injury links FPL / ESPN / the Sports Mole preview). Wherever a team-news fact appears, link its source: `credit_name` /
   `credit_url` from `config/news_sources.yaml` (Sports Mole, ESPN), FPL for FPL rows. Never show article text.
 - [ ] **ESPN injuries schema unverified:** the endpoint returned empty lists on 2026-11-19 and 2026-11-27. The
   parser follows ESPN's other-sport injuries feeds; check it against the first non-empty response.
-- [ ] **Phase 7 site:** current value bets = latest prediction's picks minus those held
+- [x] **Phase 7 site** (done; explanations stored in `pick_explanations`, user decision 2026-11-28): current value bets = latest prediction's picks minus those held
   (`pricing.news_hold.current_bets`); show `news_holds` with the injury/lineup behind each; show injuries only
   where `applied` is true. Per-pick explanations are in `reports/weekly/<date>.md` (not in the DB yet; decide
   whether the site needs them stored).
@@ -213,7 +214,7 @@ Deferred items. Check this file at the start of every phase.
 - [x] **Copied to Supabase (2026-11-28):** all 13 tables, row counts equal (127,555 odds snapshots, 16,767
   matches), sequences reset. `validate` on Postgres gives the same result as on SQLite for every check, and the
   three gates and a `job_state` write work there.
-- [ ] **CLV coverage:** picks made at the last pre-kickoff tick have no later snapshot, so their CLV stays NULL by
+- [x] **CLV coverage** (shown on the Track record page as "CLV over n of N picks"): picks made at the last pre-kickoff tick have no later snapshot, so their CLV stays NULL by
   design (the rule above). Only picks made earlier (opening pull, earlier ticks) get CLV. Report CLV coverage
   with the CLV figures (Phase 7 track record).
 - [x] **Groq low effort** measured 2026-11-28 on the same 9 EPL previews: low 2,624 tokens/match, 53/83 quotes
@@ -224,7 +225,7 @@ Deferred items. Check this file at the start of every phase.
   bill 2 minutes, the total goes over 2,000 (options there).
 - [ ] **Scheduled runs can be late or dropped** under GitHub load. The tick decides on its scheduled slot and
   catches up a dropped window 20-45 min before kickoff; a window missed entirely has no closing line.
-- [ ] **Phase 7 site: read injuries by team, as of kickoff, not by `match_id`.** Team-news / ESPN rows are a
+- [x] **Phase 7 site: read injuries by team, as of kickoff, not by `match_id`** (done, `webdata.injuries_as_of`). Team-news / ESPN rows are a
   per-team change log (a row only when status, importance or verification changes, Phase 5 design), so an
   absence that started before one fixture has no row with the next fixture's `match_id`. News holds already
   read them by team and time (`pricing/news_hold.news_events`). (data-validator, Phase 6.)
@@ -233,3 +234,25 @@ Deferred items. Check this file at the start of every phase.
   limits re-reads to changed previews. Revisit if it shows on the site.
 - [ ] Low priority: cache 404s for a day (`ingest/http.py`); pin dependency versions or add a lock file.
 - [ ] Optional: a CI workflow running `pytest` / `ruff` on push (costs Actions minutes on a private repo).
+
+## Done in Phase 7 (website, 2026-11-28)
+- [x] **Site stays private** (owner decision 2026-11-28): invite-only Streamlit app, so Sports Mole facts stay
+  personal and non-commercial (free-tier-guard M1). Recorded in `docs/sources.md`. The Supabase Data API was
+  disabled at project creation (owner); `docs/site.md` step 1 keeps the check queries (guard H1).
+- [x] Streamlit site in `app/` (four pages, footer with the football-data.org attribution), reads only the
+  database through a read-only role, 5-minute cache, no external calls. Setup and deploy: `docs/site.md`.
+- [x] Schema (user-approved 2026-11-28): append-only `pick_explanations(pick_id, sentence, model, created_at)`,
+  written by the weekly review after its number check.
+- [x] `players.py` holds `normalize_name` / `same_player` (re-exported by `pricing.news_hold`) so the site does
+  not import the model stack.
+
+## Open after Phase 7
+- [ ] **Owner steps:** create the `site_reader` role, test with `python app/check_readonly.py`, deploy on
+  Streamlit Community Cloud (`docs/site.md` steps 1-4), and set the app to private, invite-only
+  (owner decision 2026-11-28: professor and TA only; `docs/sources.md` "Website display").
+- [ ] `pick_explanations` is created on Supabase by the first weekly review run (or `oddsmaker-init-db`); until
+  then the site shows "No explanation yet". The default privileges in `docs/site.md` give site_reader access.
+- [ ] Team-news / ESPN injury rows older than 10 days before kickoff are hidden (no "back fit" rows from those
+  sources), so a long absence listed unchanged in Sports Mole can disappear from the site. FPL covers the EPL.
+- [ ] Matches page renders every card (83 matches: about 2.5 s server time locally). If it feels slow on
+  Streamlit Cloud, render details only for an opened match.

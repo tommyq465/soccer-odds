@@ -219,6 +219,9 @@ Deferred items. Check this file at the start of every phase.
 - [x] **Groq low effort** measured 2026-11-28 on the same 9 EPL previews: low 2,624 tokens/match, 53/83 quotes
   verified; medium 4,311 tokens/match, 53/86. Production uses low (`docs/schedule.md`).
 - [ ] Re-check quote verification rates after the first few weeks of production runs.
+- [ ] **Actions minutes, first week:** daily (21 min for 29 matches, Groq-bound) and active early-odds (2 min)
+  are measured in `docs/schedule.md`; gate-only tick, active tick and settle are not. If gate-only ticks
+  bill 2 minutes, the total goes over 2,000 (options there).
 - [ ] **Scheduled runs can be late or dropped** under GitHub load. The tick decides on its scheduled slot and
   catches up a dropped window 20-45 min before kickoff; a window missed entirely has no closing line.
 - [ ] **Phase 7 site: read injuries by team, as of kickoff, not by `match_id`.** Team-news / ESPN rows are a

@@ -112,7 +112,7 @@ tests/  reports/  docs/  .github/workflows/
 - Metrics: RPS (primary), log loss, Brier, calibration, CLV.
 
 ## In-app LLM agents (src/oddsmaker/agents/)
-- All agents go through `llm.py`: `LLM_PROVIDER` (anthropic | ollama) and `LLM_MODEL` from `.env`,
+- All agents go through `llm.py`: `LLM_PROVIDER` (anthropic | ollama | groq) and `LLM_MODEL` from `.env`,
   JSON output validated with pydantic, retries, token and cost logging.
 - Agents return JSON only. They never write to the database; a deterministic function validates and writes.
 - Agents: team-news (injuries to structured data), data-QA (explains failed validations), review (weekly report

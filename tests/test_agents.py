@@ -34,6 +34,26 @@ PAGE_URL = "https://news.example.org/football/arsenal-vs-chelsea-team-news"
 INDEX_URL = "https://news.example.org/premier-league/previews/"
 
 
+@pytest.fixture(autouse=True)
+def no_squad_network(monkeypatch):
+    """Tests never fetch squads; a test that needs them passes ``squads=`` explicitly."""
+    import oddsmaker.ingest.squads as sq
+
+    class Unknown:
+        def players(self, league, team_id):
+            return None
+
+    monkeypatch.setattr(sq, "Squads", Unknown)
+
+
+class FakeSquads:
+    def __init__(self, squads):
+        self.squads = squads
+
+    def players(self, league, team_id):
+        return self.squads.get(team_id)
+
+
 # --- fakes -----------------------------------------------------------------------------------
 
 class FakeProvider:
@@ -759,3 +779,180 @@ def test_finished_matches_are_committed_before_a_later_failure(engine, tmp_path)
         assert [r.player for r in s.scalars(select(Injury).where(
             Injury.source == "team_news"))] == ["Martin Odegaard"]
     assert [f.name for f in tmp_path.glob("match-*.json")] == ["match-1.json"]
+
+
+# --- squad check (2026-11-28) ------------------------------------------------------------------
+
+SQUADS = FakeSquads({
+    "arsenal": ["Martin Ødegaard", "Bukayo Saka", "Ben White", "David Raya Martín"],
+    "chelsea": ["Cole Palmer", "Wesley Fofana"]})
+
+
+def _bundle(squads=SQUADS):
+    b = team_news.MatchBundle(_match(), "Arsenal", "Chelsea", [team_news.Evidence(
+        PAGE_URL, "page", (DATA / "news_page.txt").read_text(encoding="utf-8"))])
+    b.squads = {t: squads.players("EPL", t) for t in ("arsenal", "chelsea")}
+    return b
+
+
+def _rec(player, team):
+    return team_news.PlayerRecord(player=player, team=team, status="out", importance="key",
+                                  source_url=PAGE_URL, quote=f"{player} is out")
+
+
+def test_squad_check_catches_wrong_team_records():
+    b = _bundle()
+    assert team_news.record_problems(_rec("Martin Odegaard", "Arsenal"), b) == []
+    assert team_news.record_problems(_rec("Cole Palmer", "Arsenal"), b) == [
+        "Cole Palmer: plays for Chelsea, not Arsenal"]
+    assert team_news.record_problems(_rec("Ben White", "Chelsea"), b) == [
+        "Ben White: plays for Arsenal, not Chelsea"]
+    # unknown squad: the check is skipped, never a reason to drop the record
+    assert team_news.record_problems(_rec("Cole Palmer", "Arsenal"),
+                                     _bundle(FakeSquads({}))) == []
+
+
+def test_wrong_team_record_is_dropped_after_feedback(priced, tmp_path):
+    wrong = json.dumps({"records": [
+        {"player": "Cole Palmer", "team": "Arsenal", "status": "doubtful", "reason": "groin",
+         "expected_return": None, "importance": "key", "source_url": PAGE_URL,
+         "quote": "Chelsea are sweating on the fitness of Cole Palmer"},
+        {"player": "Martin Odegaard", "team": "Arsenal", "status": "out", "reason": "ankle",
+         "expected_return": None, "importance": "key", "source_url": PAGE_URL,
+         "quote": "Arsenal will be without captain Martin Odegaard"}]})
+    llm = fake_llm(wrong, wrong, wrong)
+    out = team_news.run(engine=priced, now=NOW, llm=llm, fetcher=FakeFetcher(),
+                        sources=SOURCES, state_dir=tmp_path, leagues=["EPL"], squads=SQUADS)
+    feedback = llm.provider.requests[1]["messages"][-1]["content"]
+    assert "Cole Palmer: plays for Chelsea, not Arsenal" in feedback
+    assert out["partial_extractions"] == 1 and out["records_extracted"] == 1
+    with session_scope(priced) as s:
+        assert [r.player for r in s.scalars(select(Injury).where(
+            Injury.source == "team_news"))] == ["Martin Odegaard"]
+
+
+def test_squads_from_fpl_and_espn():
+    import importlib
+
+    import oddsmaker.ingest.squads as sqmod
+    from oddsmaker.teams import TeamResolver
+
+    Squads = importlib.reload(sqmod).Squads  # the real class (the autouse fixture stubs it)
+
+    class Client:
+        def __init__(self, payloads):
+            self.payloads, self.paths = payloads, []
+
+        def get_json(self, path, max_age=None):
+            self.paths.append(path)
+            return self.payloads[path]
+
+    fpl = Client({"/bootstrap-static/": {"teams": [{"id": 1, "name": "Arsenal"}], "elements": [
+        {"team": 1, "first_name": "Bukayo", "second_name": "Saka", "web_name": "Saka"}]}})
+    espn = Client({
+        "/esp.1/teams": {"sports": [{"leagues": [{"teams": [
+            {"team": {"id": "83", "displayName": "Barcelona"}}]}]}]},
+        "/esp.1/teams/83/roster": {"athletes": [{"displayName": "Pedri",
+                                                 "fullName": "Pedro González López"}]}})
+    res = TeamResolver({("fpl", "Arsenal"): "arsenal", ("espn", "Barcelona"): "barcelona"},
+                       {"arsenal": "EPL", "barcelona": "LALIGA"})
+    sq = Squads(fpl, espn, res)
+    assert sq.players("EPL", "arsenal") == ["Bukayo Saka", "Saka"]
+    assert sq.players("LALIGA", "barcelona") == ["Pedri", "Pedro González López"]
+    assert sq.players("LALIGA", "real-madrid") is None  # unmapped: unchecked
+    sq.players("LALIGA", "barcelona")
+    assert espn.paths.count("/esp.1/teams/83/roster") == 1
+
+
+# --- Groq provider (2026-11-28) ----------------------------------------------------------------
+
+class FakeResp:
+    def __init__(self, status=200, data=None, headers=None):
+        self.status_code, self._data, self.headers = status, data or {}, headers or {}
+        self.ok = status < 400
+        self.text = json.dumps(self._data)
+
+    def json(self):
+        return self._data
+
+
+class FakeSession:
+    def __init__(self, responses):
+        self.responses, self.calls = list(responses), []
+
+    def post(self, url, json=None, timeout=None, headers=None):
+        self.calls.append({"url": url, "json": json, "headers": headers})
+        return self.responses.pop(0)
+
+
+def _ok(content='{"n": 1}', p=3000, c=2000):
+    return FakeResp(200, {"choices": [{"message": {"content": content},
+                                       "finish_reason": "stop"}],
+                          "usage": {"prompt_tokens": p, "completion_tokens": c}})
+
+
+class Clock:
+    def __init__(self):
+        self.t, self.sleeps = 1000.0, []
+
+    def __call__(self):
+        return self.t
+
+    def sleep(self, s):
+        self.sleeps.append(s)
+        self.t += s
+
+
+def test_groq_request_shape_and_key_handling(tmp_path):
+    from oddsmaker.agents.llm import GroqProvider
+
+    clock = Clock()
+    sess = FakeSession([_ok()])
+    g = GroqProvider("gsk-secret-123", usage_log=tmp_path / "u.jsonl", sleep=clock.sleep,
+                     clock=clock, session=sess)
+    reply = g.complete("openai/gpt-oss-120b", "SYS", [{"role": "user", "content": "Q"}],
+                       {"type": "object"}, 16000)
+    body = sess.calls[0]["json"]
+    assert body["messages"] == [{"role": "user", "content": "SYS" + chr(10) * 2 + "Q"}]
+    assert body["response_format"]["json_schema"]["strict"] is True
+    assert body["max_completion_tokens"] == 4096 and body["include_reasoning"] is False
+    assert sess.calls[0]["headers"]["Authorization"] == "Bearer gsk-secret-123"
+    assert "gsk-secret" not in repr(g)
+    assert (reply.text, reply.input_tokens, reply.output_tokens) == ('{"n": 1}', 3000, 2000)
+
+
+def test_groq_paces_tokens_per_minute_and_handles_429(tmp_path):
+    from oddsmaker.agents.llm import GroqProvider
+
+    clock = Clock()
+    sess = FakeSession([_ok(), FakeResp(429, headers={"retry-after": "7"}), _ok()])
+    g = GroqProvider("k", tpm=8000, usage_log=tmp_path / "u.jsonl", sleep=clock.sleep,
+                     clock=clock, session=sess)
+    msg = [{"role": "user", "content": "x" * 3000}]
+    g.complete("m", "s", msg, {}, 4096)  # 5,000 tokens used
+    g.complete("m", "s", msg, {}, 4096)  # would exceed 8,000/min: waits; then a 429: waits
+    assert clock.sleeps[0] >= 59 and 8.0 in clock.sleeps
+    assert len(sess.calls) == 3
+
+
+@pytest.mark.parametrize("retry_after", ["3600", "Wed, 21 Oct 2026 07:28:00 GMT"])
+def test_groq_long_or_unreadable_retry_after_fails_fast(tmp_path, retry_after):
+    from oddsmaker.agents.llm import GroqProvider
+
+    clock = Clock()
+    g = GroqProvider("k", usage_log=tmp_path / "u.jsonl", sleep=clock.sleep, clock=clock,
+                     session=FakeSession([FakeResp(429, headers={"retry-after": retry_after})]))
+    with pytest.raises(RuntimeError, match="not waiting"):
+        g.complete("m", "s", [{"role": "user", "content": "q"}], {}, 4096)
+    assert clock.sleeps == []
+
+
+def test_groq_refuses_beyond_the_daily_budget(tmp_path):
+    from oddsmaker.agents.llm import GroqProvider
+
+    log = tmp_path / "u.jsonl"
+    log.write_text(json.dumps({"at": datetime.now(UTC).isoformat(), "provider": "groq",
+                               "input_tokens": 150_000, "output_tokens": 49_000}) + chr(10))
+    g = GroqProvider("k", tpd=200_000, usage_log=log, session=FakeSession([_ok()]))
+    with pytest.raises(RuntimeError, match="daily token budget"):
+        g.complete("m", "s", [{"role": "user", "content": "x" * 3000}], {}, 4096)

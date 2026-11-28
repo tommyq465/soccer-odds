@@ -15,9 +15,10 @@ For each match whose preview section changed since the last successful extractio
 data/cache/team_news/), the LLM returns one record per player: player, team, status
 (out/doubtful/available), reason, expected return, importance (key/rotation/fringe), source URL
 and a short quote copied from the section. Code then:
-1. rejects records whose team is not one of the two teams, whose source URL was not given, or
-   whose player is not named in the section (sent back as feedback; after the last attempt only
-   the valid records are kept);
+1. rejects records whose team is not one of the two teams, whose source URL was not given, whose
+   player is not named in the section, or whose player is not in that team's current squad
+   (ingest/squads.py: FPL for the EPL, ESPN rosters for the other leagues; skipped when a squad
+   is unknown). These go back as feedback; after the last attempt only valid records are kept;
 2. runs the evidence check instead of trusting a self-reported confidence: applied (may be shown
    as fact) only if the quote names the player and matches the section text at >= 90%
    similarity after normalisation (case, whitespace, quote/dash styles, accents). A failed
@@ -56,7 +57,12 @@ from oddsmaker.agents.llm import LLM, LLMError, get_llm
 from oddsmaker.config import CACHE_DIR, LEAGUES, REPO_ROOT
 from oddsmaker.db.models import Injury, Lineup, Match, Team
 from oddsmaker.ingest.common import PRICEABLE_STATUS
-from oddsmaker.pricing.news_hold import TEAM_NEWS_SOURCE, normalize_name, refresh_holds
+from oddsmaker.pricing.news_hold import (
+    TEAM_NEWS_SOURCE,
+    normalize_name,
+    refresh_holds,
+    same_player,
+)
 
 log = logging.getLogger(__name__)
 
@@ -166,6 +172,8 @@ class MatchBundle:
     citable: list[Evidence] = field(default_factory=list)
     lineup_context: str = ""
     espn_rows: list[dict] = field(default_factory=list)  # converted by code, never to the LLM
+    # team_id -> current squad names (ingest/squads.py), or None when unknown (check skipped)
+    squads: dict[str, list[str] | None] = field(default_factory=dict)
 
     def team_ids(self) -> dict[str, str]:
         """Normalised team name or id -> team id."""
@@ -402,8 +410,8 @@ def team_aliases(session: Session, team_id: str) -> list[str]:
 
 
 def gather(session: Session, now: datetime, hours: float, leagues: list[str],
-           sources: list[NewsSource], fetcher, espn: EspnInjuries | None = None
-           ) -> list[MatchBundle]:
+           sources: list[NewsSource], fetcher, espn: EspnInjuries | None = None,
+           squads=None) -> list[MatchBundle]:
     bundles = []
     for m in candidate_matches(session, now, hours, leagues):
         names = {}
@@ -417,6 +425,8 @@ def gather(session: Session, now: datetime, hours: float, leagues: list[str],
                                     for s in sources):
             b.espn_rows = espn_records(m, home, away, espn)
         b.lineup_context = lineup_context(session, m, names)
+        if squads is not None and b.citable:
+            b.squads = {t: squads.players(m.league, t) for t in (m.home_id, m.away_id)}
         bundles.append(b)
     return bundles
 
@@ -489,7 +499,30 @@ def record_problems(rec: PlayerRecord, bundle: MatchBundle) -> list[str]:
                         "source_url")
     elif not names_player(src.text, rec.player):
         problems.append(f"{rec.player}: name not found in the section")
+    if normalize_name(rec.team) in bundle.team_ids():
+        problems += squad_problems(rec, bundle)
     return problems
+
+
+def in_squad(player: str, squad: list[str]) -> bool:
+    return any(same_player(player, n) for n in squad)
+
+
+def squad_problems(rec: PlayerRecord, bundle: MatchBundle) -> list[str]:
+    """Squad check (owner decision 2026-11-28): the player must be in the squad of the team the
+    record names (FPL for the EPL, ESPN rosters elsewhere). Skipped when the squad is unknown."""
+    ids = bundle.team_ids()
+    team_id = ids[normalize_name(rec.team)]
+    squad = bundle.squads.get(team_id)
+    if squad is None or in_squad(rec.player, squad):
+        return []
+    m = bundle.match
+    other_id = m.away_id if team_id == m.home_id else m.home_id
+    other_name = bundle.away_name if team_id == m.home_id else bundle.home_name
+    other = bundle.squads.get(other_id)
+    if other is not None and in_squad(rec.player, other):
+        return [f"{rec.player}: plays for {other_name}, not {rec.team}"]
+    return [f"{rec.player}: not in {rec.team}'s current squad"]
 
 
 def check_output(out: TeamNewsOutput, bundle: MatchBundle) -> list[str]:
@@ -593,7 +626,7 @@ def mark_extracted(bundle: MatchBundle, state_dir: Path, now: datetime) -> None:
 def run(hours: float = 48, leagues: list[str] | None = None, dry_run: bool = False, engine=None,
         now: datetime | None = None, llm: LLM | None = None, fetcher=None,
         sources: list[NewsSource] | None = None, state_dir: Path = STATE_DIR,
-        espn: EspnInjuries | None = None) -> dict:
+        espn: EspnInjuries | None = None, squads=None) -> dict:
     import time
 
     from oddsmaker.db.schema import create_all
@@ -610,6 +643,10 @@ def run(hours: float = 48, leagues: list[str] | None = None, dry_run: bool = Fal
     own_fetcher = fetcher is None and any(x.kind in ("page", "index") for x in sources)
     if espn is None and espn_src is not None:
         espn = EspnInjuries()
+    if squads is None:
+        from oddsmaker.ingest.squads import Squads
+
+        squads = Squads()
     if own_fetcher:
         from oddsmaker.ingest.pages import PlaywrightFetcher
 
@@ -619,7 +656,9 @@ def run(hours: float = 48, leagues: list[str] | None = None, dry_run: bool = Fal
         with session_scope(engine) as s:
             if own_fetcher:
                 fetcher.purge_text_older_than(timedelta(days=2))
-            bundles = gather(s, now, hours, leagues, sources, fetcher, espn)
+            bundles = gather(s, now, hours, leagues, sources, fetcher, espn, squads)
+            stats["teams_squad_unchecked"] = sum(
+                v is None for b in bundles for v in b.squads.values())
             stats["matches"] = len(bundles)
             stats["matches_with_section"] = sum(bool(b.citable) for b in bundles)
             consecutive_failures = 0

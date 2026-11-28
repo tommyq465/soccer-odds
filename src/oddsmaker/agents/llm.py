@@ -1,6 +1,7 @@
 """One LLM wrapper for every in-app agent (CLAUDE.md "In-app LLM agents").
 
-- Provider and model come from .env: ``LLM_PROVIDER`` (anthropic | ollama) and ``LLM_MODEL``.
+- Provider and model come from .env: ``LLM_PROVIDER`` (anthropic | ollama | groq) and
+  ``LLM_MODEL``.
 - Every call asks for JSON matching a pydantic model. The reply is parsed and validated with
   pydantic, then with an optional agent-specific ``check`` (returns a list of problems). Any
   failure is sent back to the model as feedback and the call is retried, up to ``max_attempts``.
@@ -150,9 +151,126 @@ class OllamaProvider:
 
 # --- the wrapper -----------------------------------------------------------------------------
 
+class GroqProvider:
+    """Groq's OpenAI-compatible chat completions API on the free plan (plain HTTP, no SDK).
+
+    Checked against Groq's docs on 2026-11-28 (openai/gpt-oss-120b: production model, strict
+    JSON-schema output; free-plan limits 30 requests/min, 8,000 tokens/min, 200,000 tokens/day):
+    - response_format json_schema with strict=true (our schemas are closed, all fields required);
+    - the docs advise gpt-oss models to get all instructions in the user message, so the system
+      prompt is sent as the first part of the user message;
+    - max_completion_tokens is set explicitly (the default, 1024, is too low with reasoning);
+      include_reasoning=false (reasoning is still generated and counted, just not returned).
+    Rate limits are enforced client-side: a 60-second sliding window of actual tokens and
+    requests (waits before a call that would exceed ``tpm``/``rpm``), a daily budget checked
+    against data/llm_usage.jsonl (refuses beyond ``tpd``), and HTTP 429 handled with Groq's
+    retry-after header. The key is sent only in the Authorization header and never logged.
+    """
+
+    name = "groq"
+    URL = "https://api.groq.com/openai/v1/chat/completions"
+    MAX_RETRY_WAIT = 120.0  # seconds; a longer retry-after fails the call instead of sleeping
+
+    def __init__(self, api_key: str, tpm: int = 8000, rpm: int = 30, tpd: int = 200_000,
+                 reasoning_effort: str = "medium", max_completion_tokens: int = 4096,
+                 usage_log: Path | None = None, sleep=None, clock=None, session=None):
+        import time
+
+        import requests
+
+        if not api_key:
+            raise ValueError("GROQ_API_KEY is not set")
+        self._session = session or requests.Session()
+        self._key = api_key
+        self.tpm, self.rpm, self.tpd = tpm, rpm, tpd
+        self.reasoning_effort = reasoning_effort
+        self.max_completion_tokens = max_completion_tokens
+        self.usage_log = usage_log if usage_log is not None else USAGE_LOG
+        self._sleep = sleep or time.sleep
+        self._clock = clock or time.monotonic
+        self._window: list[tuple[float, int]] = []  # (time, tokens) of recent calls
+        self._expected_completion = 2000
+        self.waited_seconds = 0.0
+
+    def __repr__(self) -> str:  # never show the key
+        return f"GroqProvider(tpm={self.tpm}, rpm={self.rpm}, tpd={self.tpd})"
+
+    def tokens_today(self) -> int:
+        """Groq tokens logged in the last 24 h (all processes), from the usage log."""
+        if not self.usage_log or not Path(self.usage_log).exists():
+            return 0
+        cutoff = datetime.now(UTC).timestamp() - 86400
+        total = 0
+        with open(self.usage_log, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if e.get("provider") == "groq" and datetime.fromisoformat(
+                        e["at"]).timestamp() >= cutoff:
+                    total += int(e.get("input_tokens") or 0) + int(e.get("output_tokens") or 0)
+        return total
+
+    def _wait_for_capacity(self, estimate: int) -> None:
+        while True:
+            now = self._clock()
+            self._window = [(t, n) for t, n in self._window if now - t < 60]
+            used = sum(n for _, n in self._window)
+            if (len(self._window) < self.rpm and used + estimate <= self.tpm) or not self._window:
+                return
+            wait = 60 - (now - self._window[0][0]) + 0.5
+            log.info("groq: waiting %.0fs for the per-minute limits (%d tokens used)", wait, used)
+            self.waited_seconds += wait
+            self._sleep(wait)
+
+    def complete(self, model, system, messages, schema, max_tokens) -> RawReply:
+        msgs = [dict(m) for m in messages]
+        msgs[0] = {"role": "user", "content": f"{system}\n\n{msgs[0]['content']}"}
+        prompt_chars = sum(len(m["content"]) for m in msgs)
+        estimate = prompt_chars // 3 + self._expected_completion
+        if self.tokens_today() + estimate > self.tpd:
+            raise RuntimeError(f"Groq daily token budget ({self.tpd}) would be exceeded")
+        body = {"model": model, "messages": msgs, "temperature": 0,
+                "max_completion_tokens": min(max_tokens, self.max_completion_tokens),
+                "include_reasoning": False, "reasoning_effort": self.reasoning_effort,
+                "response_format": {"type": "json_schema", "json_schema": {
+                    "name": "output", "strict": True, "schema": schema}}}
+        for _attempt in range(4):
+            self._wait_for_capacity(estimate)
+            resp = self._session.post(self.URL, json=body, timeout=120, headers={
+                "Authorization": f"Bearer {self._key}", "Content-Type": "application/json"})
+            if resp.status_code == 429:
+                try:
+                    wait = float(resp.headers.get("retry-after") or 30) + 1
+                except ValueError:  # e.g. an HTTP date: don't guess, fail this call
+                    wait = float("inf")
+                if wait > self.MAX_RETRY_WAIT:  # a daily-quota 429: fail fast, never block
+                    raise RuntimeError(f"groq: rate limited (retry-after "
+                                       f"{resp.headers.get('retry-after')!r}); not waiting")
+                log.warning("groq: HTTP 429, retrying in %.0fs", wait)
+                self.waited_seconds += wait
+                self._window.append((self._clock(), self.tpm))  # treat the minute as full
+                self._sleep(wait)
+                continue
+            if not resp.ok:
+                raise RuntimeError(f"groq HTTP {resp.status_code}: {resp.text[:200]}")
+            data = resp.json()
+            usage = data.get("usage") or {}
+            p_tok = int(usage.get("prompt_tokens") or 0)
+            c_tok = int(usage.get("completion_tokens") or 0)
+            self._window.append((self._clock(), p_tok + c_tok))
+            self._expected_completion = max(500, c_tok)
+            choice = (data.get("choices") or [{}])[0]
+            reason = choice.get("finish_reason")
+            return RawReply((choice.get("message") or {}).get("content") or "", p_tok, c_tok,
+                            "max_tokens" if reason == "length" else reason)
+        raise RuntimeError("groq: still rate limited after 4 tries")
+
+
 def estimate_cost(model: str, input_tokens: int, output_tokens: int,
                   provider: str = "anthropic") -> float | None:
-    if provider == "ollama":
+    if provider in ("ollama", "groq"):  # local model / Groq free plan
         return 0.0
     price = PRICES_PER_MTOK.get(model)
     if price is None:
@@ -275,8 +393,13 @@ def get_llm(provider: Provider | None = None) -> LLM:
             provider = AnthropicProvider(key)
         elif s.llm_provider == "ollama":
             provider = OllamaProvider(s.ollama_host, num_ctx=s.ollama_num_ctx)
+        elif s.llm_provider == "groq":
+            provider = GroqProvider(
+                s.groq_api_key.get_secret_value() if s.groq_api_key else "",
+                tpm=s.groq_tpm, rpm=s.groq_rpm, tpd=s.groq_tpd,
+                reasoning_effort=s.groq_reasoning_effort)
         else:
-            raise ValueError(f"LLM_PROVIDER must be 'anthropic' or 'ollama', not "
+            raise ValueError(f"LLM_PROVIDER must be 'anthropic', 'ollama' or 'groq', not "
                              f"{s.llm_provider!r}")
     return LLM(provider, s.llm_model)
 

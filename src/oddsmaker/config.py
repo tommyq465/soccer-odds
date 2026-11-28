@@ -52,6 +52,11 @@ class Settings(BaseModel):
     anthropic_api_key: SecretStr | None = None
     ollama_host: str = "http://localhost:11434"
     ollama_num_ctx: int = 16384  # context window requested from Ollama (tokens)
+    groq_api_key: SecretStr | None = None
+    groq_tpm: int = 8000  # Groq free plan, openai/gpt-oss-120b (checked 2026-11-28)
+    groq_rpm: int = 30
+    groq_tpd: int = 200_000
+    groq_reasoning_effort: str = "medium"  # gpt-oss: low | medium | high
     # Not used for pricing: config/pricing.yaml's fitted min_ev is authoritative (pricing rules
     # frozen 2026-11-16; user decision 2026-11-19). price_upcoming warns when this differs.
     min_ev: float = 0.03

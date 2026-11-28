@@ -125,23 +125,45 @@ Deferred items. Check this file at the start of every phase.
   - Self-reported confidence replaced by an evidence check: each record carries a short quote; `applied` only if
     the quote is in the section and names the player (confidence stored as 1.0 / 0.0; quote never stored).
   - `ingest/fpl_injuries.DEPARTED` now also skips "has departed" and "has returned to <club>".
-- [ ] **Old team-news rows:** the 54 records from the first run (LLM over FPL data, all `applied` = 1) are still
-  in `injuries`. They predate the evidence check; owner to decide whether to set them `applied` = 0 or leave them.
+- [x] **Old team-news rows:** the 54 first-run records (LLM over FPL data) set to `applied` = 0 on 2026-11-28
+  (owner decision; the code-converted FPL rows replace them). Backup:
+  `data/backups/odds-before-first-run-hide-2026-11-28.db`.
 - [ ] **Rerun after the fixes (2026-11-28, qwen2.5:7b, EPL, 9 matches)**: FPL by code covers 85 of 85 FPL
   absences. Sports Mole (LLM, section only): 71 records, 42 with a verified quote (>= 90% similar after
   normalisation). On the 61 absences FPL also lists, status agrees on 50 (82%); 32 of 38 (84%) for verified
   records, 18 of 23 (78%) for unverified ones. 2.9 min per match (26 min wall for 9), no retries. Open:
-  - **Wrong-team records:** in Everton v Liverpool the model listed three Liverpool absentees as Everton players
-    and "available". Their quotes failed, so they are not shown, but they are stored and could mark players.
-    For EPL, cross-check team and status against FPL by code (FPL knows every player's club).
+  - [x] **Wrong-team records:** fixed 2026-11-28 with a squad check (`ingest/squads.py`): a record counts only
+    if the player is in that team's current squad (FPL for the EPL, ESPN rosters for the other leagues; all 80
+    teams in the window had a squad). It catches exactly the three Everton/Liverpool records.
   - **"Doubtful" vs FPL "out"** on 8 records, mostly FPL "Unknown return date (0%)". May be a real source
     difference (Sports Mole calls them doubts); FPL rows are the structured truth for the EPL.
   - **Only 59% of quotes verify** even with fuzzy matching; qwen2.5:7b paraphrases. A larger local model or a
     hosted one would likely verify more.
   - Single-name players ("Joelinton", "Savio") don't match FPL's full names on purpose (a lone name like
     "Gabriel" is ambiguous); they show as "absence not in FPL" in comparisons.
-- [ ] **Speed:** 2.9 min per match on this laptop's CPU (a 40-match weekend is about 2 h). GitHub Actions
-  runners have no Ollama: Phase 6 must either run the agent locally on a schedule or use another provider.
+- [ ] **Phase 6, Groq daily budget on CI (free-tier-guard F2):** `GroqProvider.tokens_today()` reads
+  `data/llm_usage.jsonl`, which is empty on a fresh GitHub runner, so the 200,000 tokens/day guard would see 0.
+  Persist the usage log (DB table, committed file or Actions cache) or cap matches per run before scheduling.
+  (F1, an uncapped 429 wait, was fixed: a retry-after over 120 s now fails the call.)
+- [ ] Squad check edge case (free-tier-guard F4): a roster cached up to 1 day may miss a brand-new signing and
+  drop his record. Consider a soft flag instead of a rejection when the roster is old or small.
+- [ ] Low priority: `jobs/validate.py` check 3 does not scan the ESPN `/teams` names `ingest/squads.py` resolves
+  (an unmapped club only skips that team's squad check, with a log warning). Add the `espn_rosters` cache to it.
+- [ ] **Provider choice for Phase 6.** Groq added as a third provider (free plan, `openai/gpt-oss-120b`), with
+  client-side limits (8,000 tokens/min, 30 requests/min, 200,000 tokens/day; 429 + retry-after handled). Same 9
+  EPL matches, 2026-11-28:
+
+  | | qwen2.5:7b (Ollama) | gpt-oss-120b (Groq) |
+  |---|---|---|
+  | quotes verified | 42/71 (59%) | 72/83 (87%) |
+  | status agrees with FPL | 50/61 (82%) | 61/66 (92%) |
+  | wrong-team records (before the squad check) | 3 | 0 |
+  | minutes per match | 2.9 | 0.9 (incl. waits for the per-minute limit) |
+
+  Groq used about 43,500 tokens for 9 matches (11 calls; 2 retried after hitting the 4,096-token output cap),
+  so a 40-match weekend is about 190,000 tokens: close to the 200,000/day cap if run in one day. Spread the
+  pulls (previews appear 1-2 days before kickoff) or cap matches per run. GitHub Actions can call Groq (no
+  local model needed); `GROQ_API_KEY` would go into the repo's Actions secrets.
 - [ ] **Phase 6 schedule:** `team_news` after `fpl_injuries` and `lineups`, before `price_upcoming`;
   `validate --strict --qa` daily; `review` weekly. Re-extraction happens only when a match's evidence changes.
 - [ ] **Phase 7 site: credit sources.** Wherever a team-news fact appears, link its source: `credit_name` /

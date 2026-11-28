@@ -24,7 +24,7 @@ jobs:
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
@@ -35,13 +35,13 @@ jobs:
         run: python -m oddsmaker.jobs.gate tick
       - name: Restore the pip cache
         if: steps.gate.outputs.go == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/pip
           key: pip-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
       - name: Install the project
         if: steps.gate.outputs.go == 'true'
-        run: pip install --quiet --disable-pip-version-check .
+        run: pip install --quiet --disable-pip-version-check -e .
       - name: Lineups, pre-close odds, Kalshi, pricing
         if: steps.gate.outputs.go == 'true'
         env:

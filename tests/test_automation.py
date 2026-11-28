@@ -341,3 +341,59 @@ def test_site_of_a_host():
 
     assert _site("www.sportsmole.co.uk") == "sportsmole.co.uk"
     assert _site("cdn.ads.example.com") == "example.com"
+
+
+# --- paths when installed outside the checkout (Phase 6 Actions failure) ---------------------
+
+_PATH_PROBE = """
+import json, oddsmaker.config as c
+from oddsmaker.teams import TEAMS_YAML, load_team_config
+from oddsmaker.pricing.params import load_pricing_params
+from oddsmaker.ingest.odds_api import load_bookmakers
+from oddsmaker.agents.team_news import load_news_sources
+load_team_config(); load_pricing_params(); load_bookmakers(); load_news_sources()
+print(json.dumps({"pkg": c.__file__, "root": str(c.REPO_ROOT), "teams": str(TEAMS_YAML)}))
+"""
+
+
+def _run_installed_copy(tmp_path, cwd, env_extra=None):
+    """Import a copy of the package from a fake site-packages (like `pip install .` on a
+    GitHub runner), from working directory ``cwd``."""
+    import os
+    import shutil
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    src = Path(__file__).resolve().parents[1] / "src" / "oddsmaker"
+    site = tmp_path / "lib" / "python3.12" / "site-packages"
+    shutil.copytree(src, site / "oddsmaker", ignore=shutil.ignore_patterns("__pycache__"))
+    env = {k: v for k, v in os.environ.items() if k not in ("ODDSMAKER_HOME", "PYTHONPATH")}
+    env.update({"PYTHONPATH": str(site), **(env_extra or {})})
+    out = subprocess.run([sys.executable, "-c", _PATH_PROBE], cwd=cwd, env=env,
+                         capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr[-2000:]
+    return json.loads(out.stdout.strip().splitlines()[-1]), site
+
+
+def test_config_paths_resolve_when_installed_into_site_packages(tmp_path):
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    got, site = _run_installed_copy(tmp_path, cwd=repo)
+    assert Path(got["pkg"]).is_relative_to(site)  # really the installed copy
+    assert Path(got["root"]) == repo
+    assert Path(got["teams"]) == repo / "config" / "teams.yaml"
+    # from a sub-folder of the checkout too
+    got, _ = _run_installed_copy(tmp_path / "again", cwd=repo / "docs")
+    assert Path(got["root"]) == repo
+
+
+def test_oddsmaker_home_overrides_the_project_root(tmp_path):
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    got, _ = _run_installed_copy(tmp_path, cwd=elsewhere, env_extra={"ODDSMAKER_HOME": str(repo)})
+    assert Path(got["root"]) == repo

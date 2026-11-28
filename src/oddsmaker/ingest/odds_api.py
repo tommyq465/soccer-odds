@@ -219,8 +219,7 @@ def fetch_odds(client: ApiClient, guard: CreditGuard, sport: str, bookmakers: Bo
     except ApiError:
         # Counted as a spent credit and a pull: the provider may have charged for it, and the
         # gate / dedupe must not retry the same window at once.
-        guard.record("odds", sport, {"x-requests-last": str(CREDITS_PER_CALL)}, 0,
-                     datetime.now(UTC))
+        guard.record("odds", sport, {"x-requests-last": str(CREDITS_PER_CALL)}, 0, now)
         raise
     entry = guard.record("odds", sport, client.last_response_headers, 200,
                          client.last_fetched_at or now)

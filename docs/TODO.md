@@ -193,7 +193,12 @@ Deferred items. Check this file at the start of every phase.
 - [x] **Kalshi rate limit** recorded in `docs/sources.md` (no number published for unauthenticated calls).
 - [x] **football-data.co.uk is in no scheduled job** (owner decision 2026-11-27, its terms); history
   refreshes stay manual (`python -m oddsmaker.ingest.football_data_uk`). No email needed.
-- [x] **DB path outside a checkout:** `DATABASE_URL` in production; `ODDSMAKER_DATA_DIR` overrides `data/`.
+- [x] **Paths outside a checkout:** `DATABASE_URL` in production; `ODDSMAKER_DATA_DIR` overrides `data/`.
+  Fixed 2026-11-28 after the first daily run failed (`pip install .` put the package in site-packages, so
+  `REPO_ROOT` pointed at `lib/python3.12` and `config/teams.yaml` was not found): `config.find_project_root`
+  uses `ODDSMAKER_HOME`, else the source checkout, else the working directory or its nearest parent holding
+  `pyproject.toml` + `config/teams.yaml`. The workflows also install editable and set `ODDSMAKER_HOME`.
+  Test: `test_config_paths_resolve_when_installed_into_site_packages` (fails on the old code).
 - [x] **Postgres check of `jobs/validate.py`:** check 2 subquery alias, check 4b overround in Python (no
   `ROUND(double, int)` in Postgres), check 5 UTC date via `AT TIME ZONE 'UTC'`, check 7 checks the column is
   timestamptz on Postgres, check 8b binds datetimes (not text) on Postgres. Not yet run against Supabase:

@@ -10,13 +10,18 @@ inputs:
 runs:
   using: composite
   steps:
+    # Config, reports and data paths resolve from the checkout (oddsmaker.config.find_project_root);
+    # say so explicitly, so nothing depends on where pip put the package.
+    - name: Point the project root at the checkout
+      shell: bash
+      run: echo "ODDSMAKER_HOME=${{ github.workspace }}" >> "$GITHUB_ENV"
     # Gate-only runs skip the pip cache: restoring the full project's wheels would cost more time
     # than installing four small packages, and a gate run must stay under one billed minute.
-    - uses: actions/setup-python@v5
+    - uses: actions/setup-python@v7
       if: inputs.full != 'true'
       with:
         python-version: "3.12"
-    - uses: actions/setup-python@v5
+    - uses: actions/setup-python@v7
       if: inputs.full == 'true'
       with:
         python-version: "3.12"
@@ -31,10 +36,10 @@ runs:
     - name: Install the project
       if: inputs.full == 'true'
       shell: bash
-      run: pip install --quiet --disable-pip-version-check .
+      run: pip install --quiet --disable-pip-version-check -e .
     - name: Cache Playwright's Chromium
       if: inputs.browser == 'true'
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: ~/.cache/ms-playwright
         key: playwright-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}

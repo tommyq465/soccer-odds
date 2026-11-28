@@ -11,7 +11,33 @@ from pathlib import Path
 from dotenv import load_dotenv
 from pydantic import BaseModel, SecretStr
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+
+def _is_project_root(d: Path) -> bool:
+    return (d / "pyproject.toml").is_file() and (d / "config" / "teams.yaml").is_file()
+
+
+def find_project_root() -> Path:
+    """The project folder holding config/, reports/ and data/.
+
+    1. ODDSMAKER_HOME, when set;
+    2. the source checkout this package was imported from (src/oddsmaker -> two levels up), for
+       `python -m` from the repo, PYTHONPATH=src and editable installs;
+    3. the working directory or its nearest parent that is the project: a regular
+       `pip install .` puts the package in site-packages, where (2) would point at lib/python3.x
+       (the Phase 6 GitHub Actions failure), while the workflow runs from the checkout;
+    4. otherwise the working directory (paths then fail loudly where a file is read).
+    """
+    env = os.environ.get("ODDSMAKER_HOME")
+    if env:
+        return Path(env).resolve()
+    here = Path(__file__).resolve().parents[2]
+    if _is_project_root(here):
+        return here
+    cwd = Path.cwd().resolve()
+    return next((d for d in (cwd, *cwd.parents) if _is_project_root(d)), cwd)
+
+
+REPO_ROOT = find_project_root()
 # ODDSMAKER_DATA_DIR overrides the data folder (cache, local SQLite) when the package runs
 # outside a source checkout; production uses DATABASE_URL for the database itself.
 DATA_DIR = Path(os.environ.get("ODDSMAKER_DATA_DIR") or REPO_ROOT / "data")

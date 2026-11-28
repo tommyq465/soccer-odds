@@ -73,7 +73,8 @@ class FakeFetcher:
 
 
 SOURCES = [team_news.NewsSource(name="sample previews", leagues=["EPL"], url=INDEX_URL,
-                                kind="index", max_links=2, approved_on="2026-11-20")]
+                                kind="index", max_links=2, approved_on="2026-11-20",
+                                section_start="^Team News$", section_end="^We say")]
 
 
 def test_index_links_stay_on_the_approved_host_and_sportsbooks_are_refused(tmp_path):
@@ -295,6 +296,7 @@ def test_same_player_matching():
     assert news_hold.same_player("David Raya", "David Raya Martín")
     assert news_hold.same_player("Igor Thiago", "Igor Thiago Nascimento Rodrigues")
     assert not news_hold.same_player("Gabriel", "Gabriel Magalhães")  # mononym stays strict
+    assert news_hold.same_player("Kaoru Mitoma", "Mitoma Kaoru")  # family name first in FPL
     assert not news_hold.same_player("Gabriel Jesus", "Gabriel Martinelli Silva")
 
 
@@ -337,23 +339,34 @@ def test_team_news_end_to_end_with_holds(priced, tmp_path):
     # The index page was read and only the Arsenal-Chelsea preview followed.
     assert fetcher.urls == [INDEX_URL, PAGE_URL]
     prompt = llm.provider.requests[0]["messages"][0]["content"]
-    assert "Wesley Fofana (Chelsea): FPL status out" in prompt and "Odegaard" in prompt
+    # Only the team-news section reaches the LLM: no FPL data, no match preview, no "We say",
+    # no photo credits.
+    assert "Odegaard" in prompt and "possible starting lineup" in prompt
+    for absent in ("FPL", "fantasy.premierleague", "scored twice last week", "We say",
+                   "should control midfield", "Example Photo Agency"):
+        assert absent not in prompt
     feedback = llm.provider.requests[1]["messages"][-1]["content"]
     assert "Gabriel Jesus: name not found" in feedback
     assert "team 'Manchester United' is not" in feedback
+    # The good reply has one paraphrased quote (Fofana): not retried, kept unverified.
+    assert len(llm.provider.requests) == 2
     assert out["llm_calls"] == 1 and out["new_records"] == 5
-    assert out["low_confidence"] == 2 and out["held_bets"] == 1
+    assert out["quote_verified"] == 4 and out["quote_unverified"] == 1
+    assert out["held_bets"] == 1 and "llm_minutes_per_match" in out
     with session_scope(priced) as s:
         rows = {r.player: r for r in s.scalars(select(Injury).where(
             Injury.source == "team_news"))}
         assert rows["Martin Odegaard"].expected_return == "around three weeks"
-        assert rows["Martin Odegaard"].applied and not rows["Bukayo Saka"].applied
-        assert rows["Wesley Fofana"].source_url == FPL_URL
+        assert rows["Martin Odegaard"].applied and rows["Martin Odegaard"].confidence == 1.0
+        assert not rows["Wesley Fofana"].applied and rows["Wesley Fofana"].confidence == 0.0
+        assert all(r.source_url == PAGE_URL for r in rows.values())
         holds = s.scalars(select(NewsHold).order_by(NewsHold.player)).all()
         # The Arsenal bet is held by key-player news on both sides (Odegaard out, Saka and
         # Palmer doubtful): the opponent's news makes the sharp price just as stale.
         assert {h.player for h in holds} == {"Bukayo Saka", "Martin Odegaard", "Cole Palmer"}
         assert all(h.injury_id is not None and h.held_outcomes == "H" for h in holds)
+    # Quotes are checked, then discarded: not in the DB, not in the usage log.
+    assert "picked up an ankle injury" not in (tmp_path / "usage.jsonl").read_text()
     # Same evidence again: no LLM call (would raise: no scripted reply left).
     again = team_news.run(engine=priced, now=t1 + timedelta(minutes=5), llm=llm,
                           fetcher=fetcher, sources=SOURCES, state_dir=tmp_path / "state",
@@ -371,10 +384,44 @@ def test_team_news_end_to_end_with_holds(priced, tmp_path):
     assert out["holds_released"] == 3
 
 
+def test_evidence_check():
+    b = team_news.MatchBundle(Match(id=1, league="EPL", season="2627", kickoff_utc=KO,
+                                    home_id="arsenal", away_id="chelsea"), "Arsenal", "Chelsea",
+                              [team_news.Evidence(PAGE_URL, "page",
+                                                  "Bukayo Saka is a doubt after being taken"
+                                                  "\noff with a tight hamstring.")])
+    rec = dict(player="Bukayo Saka", team="Arsenal", status="doubtful", importance="key",
+               source_url=PAGE_URL)
+    ok = team_news.quote_verified
+    # line breaks / spacing / case / typographic quotes don't matter; words do
+    assert ok(team_news.PlayerRecord(**rec, quote="Saka is a doubt after being taken off"), b)
+    assert ok(team_news.PlayerRecord(**rec, quote="SAKA is a doubt"), b)
+    assert not ok(team_news.PlayerRecord(**rec, quote="Saka is doubtful"), b)  # paraphrase
+    assert not ok(team_news.PlayerRecord(**rec, quote="with a tight hamstring."), b)  # no name
+    assert not ok(team_news.PlayerRecord(**{**rec, "source_url": INDEX_URL},
+                                         quote="Saka is a doubt"), b)
+    # Owner rule 2026-11-28: normalise (case, spaces, quote/dash styles, accents) and accept
+    # near-exact copies (similarity >= 0.90).
+    assert ok(team_news.PlayerRecord(**rec, quote="Saka is a doubt after bieng taken off"), b)
+    assert ok(team_news.PlayerRecord(**rec, quote="Bukáyo Saka is a doubt"), b)
+    assert team_news.quote_similarity("“Ødegaard” – out", '"Odegaard" - out') == 1.0
+    # an over-long quote does not invalidate the reply; it is just unverified
+    long_rec = team_news.PlayerRecord(**rec, quote="Bukayo Saka is a doubt " * 12)
+    assert not ok(long_rec, b)
+
+
+def test_section_is_the_team_news_block_only():
+    page = (DATA / "news_page.txt").read_text(encoding="utf-8")
+    sec = team_news.section(page, "^Team News$", "^We say")
+    assert sec.startswith("Team News") and "Odegaard" in sec and "possible starting" in sec
+    assert "We say" not in sec and "scored twice" not in sec and "©" not in sec
+    assert team_news.section("Match preview only", "^Team News$", "^We say") is None
+
+
 def test_team_news_without_evidence_makes_no_llm_call(engine, tmp_path):
     out = team_news.run(engine=engine, now=NOW, llm=fake_llm(), fetcher=FakeFetcher(),
                         sources=[], state_dir=tmp_path, leagues=["EPL"])
-    assert out["matches"] == 1 and out["no_evidence"] == 1
+    assert out["matches"] == 1 and out["no_section"] == 1
 
 
 def test_news_sources_must_be_approved(tmp_path):
@@ -538,11 +585,8 @@ def test_provider_failure_is_not_marked_as_extracted(priced, tmp_path):
         def complete(self, *a, **k):
             raise ConnectionError("network down")
 
-    with session_scope(priced) as s:
-        s.add(_inj("chelsea", "Wesley Fofana", "out", NOW - timedelta(days=4), source="fpl",
-                   conf=1.0))
     out = team_news.run(engine=priced, now=NOW, llm=LLM(Down(), "claude-haiku-5-5", None),
-                        fetcher=FakeFetcher(), sources=[], state_dir=tmp_path,
+                        fetcher=FakeFetcher(), sources=SOURCES, state_dir=tmp_path,
                         leagues=["EPL"])
     assert out["llm_failed"] == 1 and not list(tmp_path.glob("match-*.json"))
 
@@ -580,15 +624,15 @@ def _match():
                  away_id="chelsea")
 
 
-def test_espn_injuries_parsed_and_filtered_to_the_two_teams():
+def test_espn_injuries_converted_by_code_for_the_two_teams():
     espn = team_news.EspnInjuries(FakeEspnClient(ESPN_SAMPLE))
-    ev = team_news.espn_injury_evidence(ESPN_SRC, _match(), ["Arsenal"], ["Chelsea"], espn)
-    assert ev.url.endswith("/eng.1/injuries") and ev.kind == "espn_injuries"
-    assert ("Martin Odegaard (Arsenal): ESPN status Out; Ankle Ankle injury.; "
-            "return date 2026-12-14") in ev.text
-    assert "Bukayo Saka (Arsenal): ESPN status Day-To-Day" in ev.text
-    assert "Someone Else" not in ev.text
-    team_news.espn_injury_evidence(ESPN_SRC, _match(), ["Arsenal"], ["Chelsea"], espn)
+    rows = team_news.espn_records(_match(), ["Arsenal"], ["Chelsea"], espn)
+    assert rows == [
+        {"team_id": "arsenal", "player": "Martin Odegaard", "status": "out", "reason": "Ankle",
+         "expected_return": "2026-12-14"},
+        {"team_id": "arsenal", "player": "Bukayo Saka", "status": "doubtful", "reason": None,
+         "expected_return": None}]
+    team_news.espn_records(_match(), ["Arsenal"], ["Chelsea"], espn)
     assert espn.client.calls == 1  # one call per league per run
 
 
@@ -596,22 +640,39 @@ def test_espn_injuries_parsed_and_filtered_to_the_two_teams():
     {"timestamp": "x", "status": "success", "season": {}, "injuries": []},  # seen live
     {"unexpected": True}, [], None, {"injuries": [{"displayName": "Arsenal",
                                                    "injuries": [{"status": "Out"}]}]},
+    {"injuries": [{"displayName": "Arsenal", "injuries": [
+        {"status": "Probable", "athlete": {"displayName": "X Y"}}]}]},  # unmapped status
     ConnectionError("down")])
-def test_espn_injuries_empty_or_odd_payloads_give_no_evidence(payload):
+def test_espn_injuries_empty_or_odd_payloads_give_no_rows(payload):
     from oddsmaker.ingest.api import ApiError
 
     if isinstance(payload, ConnectionError):
         payload = ApiError("espn_injuries /eng.1/injuries: ConnectionError")
     espn = team_news.EspnInjuries(FakeEspnClient(payload))
-    assert team_news.espn_injury_evidence(ESPN_SRC, _match(), ["Arsenal"], ["Chelsea"],
-                                          espn) is None
+    assert team_news.espn_records(_match(), ["Arsenal"], ["Chelsea"], espn) == []
+
+
+def test_espn_rows_stored_without_the_llm(engine, tmp_path):
+    espn = team_news.EspnInjuries(FakeEspnClient(ESPN_SAMPLE))
+    out = team_news.run(engine=engine, now=NOW, llm=fake_llm(), fetcher=FakeFetcher(),
+                        sources=[ESPN_SRC], state_dir=tmp_path, leagues=["EPL"], espn=espn)
+    assert out["espn_records"] == 2 and out.get("llm_calls", 0) == 0
+    with session_scope(engine) as s:
+        rows = s.scalars(select(Injury).where(Injury.source == "espn")).all()
+        assert {(r.player, r.status, r.applied) for r in rows} == {
+            ("Martin Odegaard", "out", True), ("Bukayo Saka", "doubtful", True)}
+    again = team_news.run(engine=engine, now=NOW + timedelta(hours=1), llm=fake_llm(),
+                          fetcher=FakeFetcher(), sources=[ESPN_SRC], state_dir=tmp_path,
+                          leagues=["EPL"], espn=team_news.EspnInjuries(
+                              FakeEspnClient(ESPN_SAMPLE)))
+    assert again.get("espn_records", 0) == 0  # change-only
 
 
 def test_team_news_runs_with_empty_espn_lists(engine, tmp_path):
     espn = team_news.EspnInjuries(FakeEspnClient({"injuries": []}))
     out = team_news.run(engine=engine, now=NOW, llm=fake_llm(), fetcher=FakeFetcher(),
                         sources=[ESPN_SRC], state_dir=tmp_path, leagues=["EPL"], espn=espn)
-    assert out["no_evidence"] == 1 and out["matches_with_espn_injuries"] == 0
+    assert out["no_section"] == 1 and out.get("espn_records", 0) == 0
 
 
 def test_index_links_whole_word_and_preview_only():
@@ -642,7 +703,7 @@ def test_reason_must_be_a_short_fact_not_article_text():
     import pydantic
 
     rec = dict(player="A B", team="Arsenal", status="out", importance="key",
-               source_url=PAGE_URL, confidence=0.9)
+               source_url=PAGE_URL, quote="A B is out")
     team_news.PlayerRecord(**rec, reason="hamstring injury")
     with pytest.raises(pydantic.ValidationError):
         team_news.PlayerRecord(**rec, reason="x" * (team_news.REASON_MAX + 1))
@@ -664,6 +725,17 @@ def test_page_text_cache_is_purged_after_two_days(tmp_path):
     assert not old.exists() and new.exists()
 
 
+class TwoPreviews(FakeFetcher):
+    EVERTON = "https://news.example.org/football/everton-vs-fulham-team-news"
+
+    def fetch(self, url):
+        if url == self.EVERTON:
+            self.urls.append(url)
+            return PageText(url, "Team News\nFulham's Raul Jimenez is out with a knee injury."
+                                 "\nWe say: 1-1", [], NOW)
+        return super().fetch(url)
+
+
 def test_finished_matches_are_committed_before_a_later_failure(engine, tmp_path):
     """A run stopped mid-way keeps earlier matches' records (commit per match)."""
     with session_scope(engine) as s:
@@ -672,22 +744,18 @@ def test_finished_matches_are_committed_before_a_later_failure(engine, tmp_path)
         s.flush()
         s.add(Match(id=2, league="EPL", season="2627", kickoff_utc=KO + timedelta(hours=2),
                     home_id="everton", away_id="fulham", status="scheduled"))
-        s.add_all([_inj("chelsea", "Wesley Fofana", "out", NOW - timedelta(days=1),
-                        source="fpl", conf=1.0),
-                   _inj("fulham", "Raul Jimenez", "out", NOW - timedelta(days=1),
-                        source="fpl", conf=1.0)])
     good = json.dumps({"records": [{
-        "player": "Wesley Fofana", "team": "Chelsea", "status": "out", "reason": "knee",
-        "expected_return": None, "importance": "rotation", "source_url": FPL_URL,
-        "confidence": 0.95}]})
+        "player": "Martin Odegaard", "team": "Arsenal", "status": "out", "reason": "ankle",
+        "expected_return": None, "importance": "key", "source_url": PAGE_URL,
+        "quote": "Arsenal will be without captain Martin Odegaard"}]})
 
     def boom(messages):
         raise KeyboardInterrupt  # the run is stopped during the second match
 
     with pytest.raises(KeyboardInterrupt):
-        team_news.run(engine=engine, now=NOW, llm=fake_llm(good, boom), fetcher=FakeFetcher(),
-                      sources=[], state_dir=tmp_path, leagues=["EPL"])
+        team_news.run(engine=engine, now=NOW, llm=fake_llm(good, boom), fetcher=TwoPreviews(),
+                      sources=SOURCES, state_dir=tmp_path, leagues=["EPL"])
     with session_scope(engine) as s:
         assert [r.player for r in s.scalars(select(Injury).where(
-            Injury.source == "team_news"))] == ["Wesley Fofana"]
+            Injury.source == "team_news"))] == ["Martin Odegaard"]
     assert [f.name for f in tmp_path.glob("match-*.json")] == ["match-1.json"]

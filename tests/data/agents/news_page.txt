@@ -1,16 +1,29 @@
+Live scores
+Previews
+Premier League
+Arsenal
+Chelsea
 Preview: Arsenal vs Chelsea - prediction, team news, lineups
-(Synthetic sample page written for the tests; not copied from any website.)
-
-Arsenal team news
+(Synthetic sample page written for the tests; not copied from any website. It follows the
+layout of a Sports Mole preview: match preview, form, Team News, possible lineups, We say.)
+Match preview
+Arsenal have won four of their last five league matches and Bukayo Saka scored twice last week.
+Arsenal Premier League form:
+W
+W
+Team News
+© Example Photo Agency
 Arsenal will be without captain Martin Odegaard, who picked up an ankle injury in training on
-Tuesday and is expected to miss around three weeks. Bukayo Saka is a doubt after being taken off
-with a tight hamstring last weekend and will be assessed on the morning of the game.
+Tuesday and is expected to miss around three weeks.
+Bukayo Saka is a doubt after being taken off with a tight hamstring last weekend, and he will
+be assessed on the morning of the game.
 Ben White returned to full training this week and is available again.
-
-Chelsea team news
-Chelsea are sweating on the fitness of Cole Palmer, who has a groin problem. Wesley Fofana remains
-sidelined with a knee injury and is not expected back until early December.
-
-Predicted lineups
-Arsenal: Raya; White, Saliba, Gabriel, Calafiori; Rice, Merino, Nwaneri; Saka, Havertz, Martinelli
-Chelsea: Sanchez; James, Colwill, Badiashile, Cucurella; Caicedo, Fernandez; Palmer, Nkunku, Neto; Jackson
+Chelsea are sweating on the fitness of Cole Palmer, who has a groin problem, while Wesley
+Fofana remains sidelined with a knee injury and is not expected back until early December.
+Arsenal possible starting lineup:
+Raya; White, Saliba, Gabriel, Calafiori; Rice, Merino, Nwaneri; Saka, Havertz, Martinelli
+Chelsea possible starting lineup:
+Sanchez; James, Colwill, Badiashile, Cucurella; Caicedo, Fernandez; Palmer, Nkunku, Neto; Jackson
+We say: Arsenal 2-1 Chelsea
+Declan Rice should control midfield again.
+Follow us on:

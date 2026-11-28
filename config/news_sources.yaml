@@ -16,6 +16,7 @@
 #                espn_injuries = ESPN's injuries JSON API (url is a template with {espn})
 #   max_links    (index only) default 2
 #   link_must_contain  (index only) followed links must contain this text
+#   section_start / section_end  regexes: only the lines between them go to the LLM
 #   approved_on  YYYY-MM-DD, the date the owner approved this source
 #   credit_name / credit_url  the site credits the source with this link wherever its facts appear
 #   terms_note   what robots.txt / the terms allow, and when it was checked
@@ -32,6 +33,8 @@ sources:
     kind: index
     max_links: 1
     link_must_contain: /preview/
+    section_start: '^Team News$'   # only the team-news block goes to the LLM
+    section_end: '^We say'
     approved_on: 2026-11-27
     credit_name: Sports Mole
     credit_url: https://www.sportsmole.co.uk/

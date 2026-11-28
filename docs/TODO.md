@@ -116,21 +116,32 @@ Deferred items. Check this file at the start of every phase.
   expected_return <= 40; page cache purged after 2 days); credit each source with a link on the site.
 - [x] **LLM provider:** the owner chose Ollama (local, free), 2026-11-27. `OLLAMA_NUM_CTX` (default 16384)
   is sent with every call so long prompts are not silently cut.
-- [ ] **First real team-news run (2026-11-28, Ollama qwen2.5:7b, EPL, 9 matches, 54 records).** Status agreed
-  with FPL on 50 of 54 records (93%). Problems to fix before relying on it:
-  - **Recall 54 of ~81** real FPL absences (4 FPL rows are departures / "not included in squad", not injuries).
-    The model dropped most of one team in 4 matches (Tottenham 0 of 8, Hull, Liverpool, Man Utd). Try one LLM call
-    per team instead of per match, or build FPL-cited records deterministically and use the LLM only for pages.
-  - **Confidence is always 1.0** with this model, so `applied` (shown as fact) is true for every record and the
-    0.7 rule filters nothing. Consider a deterministic confidence (source type, agreement between sources).
-  - **"Expected back <date>" with 0% chance** was labelled doubtful 4 times (FPL: out). Add an explicit rule to
-    the prompt or map FPL statuses deterministically.
-  - **Speed:** about 6 min per match on this laptop's CPU (about 4 h for a 40-match weekend). GitHub Actions
-    runners have no Ollama: Phase 6 must either run the agent locally on a schedule or use another provider.
-  - `ingest/fpl_injuries.DEPARTED` misses "has departed the club", "has returned to <club>" and "not included
-    in squad", so those players are stored as out.
-  - No holds yet: 19 key-player news events in the window, but no current value bets (last odds pull and
-    pricing run 2026-11-19). Holds start once Phase 6 schedules the odds pulls and `price_upcoming`.
+- [x] **First real team-news run (2026-11-28, Ollama qwen2.5:7b, EPL)** found: recall 54 of ~81 FPL absences,
+  confidence always 1.0, "expected back" labelled doubtful, about 6 min per match. Fixed the same day (owner's plan):
+  - FPL is converted by code in `ingest/fpl_injuries.py` (0% chance or a return date after kickoff = out;
+    importance from the share of league starts); the LLM never sees FPL data, so every FPL absence is covered.
+  - ESPN injuries JSON is converted by code (`source = 'espn'`).
+  - The LLM reads only the Sports Mole "Team News" section (up to "We say:").
+  - Self-reported confidence replaced by an evidence check: each record carries a short quote; `applied` only if
+    the quote is in the section and names the player (confidence stored as 1.0 / 0.0; quote never stored).
+  - `ingest/fpl_injuries.DEPARTED` now also skips "has departed" and "has returned to <club>".
+- [ ] **Old team-news rows:** the 54 records from the first run (LLM over FPL data, all `applied` = 1) are still
+  in `injuries`. They predate the evidence check; owner to decide whether to set them `applied` = 0 or leave them.
+- [ ] **Rerun after the fixes (2026-11-28, qwen2.5:7b, EPL, 9 matches)**: FPL by code covers 85 of 85 FPL
+  absences. Sports Mole (LLM, section only): 71 records, 42 with a verified quote (>= 90% similar after
+  normalisation). On the 61 absences FPL also lists, status agrees on 50 (82%); 32 of 38 (84%) for verified
+  records, 18 of 23 (78%) for unverified ones. 2.9 min per match (26 min wall for 9), no retries. Open:
+  - **Wrong-team records:** in Everton v Liverpool the model listed three Liverpool absentees as Everton players
+    and "available". Their quotes failed, so they are not shown, but they are stored and could mark players.
+    For EPL, cross-check team and status against FPL by code (FPL knows every player's club).
+  - **"Doubtful" vs FPL "out"** on 8 records, mostly FPL "Unknown return date (0%)". May be a real source
+    difference (Sports Mole calls them doubts); FPL rows are the structured truth for the EPL.
+  - **Only 59% of quotes verify** even with fuzzy matching; qwen2.5:7b paraphrases. A larger local model or a
+    hosted one would likely verify more.
+  - Single-name players ("Joelinton", "Savio") don't match FPL's full names on purpose (a lone name like
+    "Gabriel" is ambiguous); they show as "absence not in FPL" in comparisons.
+- [ ] **Speed:** 2.9 min per match on this laptop's CPU (a 40-match weekend is about 2 h). GitHub Actions
+  runners have no Ollama: Phase 6 must either run the agent locally on a schedule or use another provider.
 - [ ] **Phase 6 schedule:** `team_news` after `fpl_injuries` and `lineups`, before `price_upcoming`;
   `validate --strict --qa` daily; `review` weekly. Re-extraction happens only when a match's evidence changes.
 - [ ] **Phase 7 site: credit sources.** Wherever a team-news fact appears, link its source: `credit_name` /

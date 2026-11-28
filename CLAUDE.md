@@ -82,7 +82,9 @@ tests/  reports/  docs/  .github/workflows/
   decimal odds and kind = opening | pre_close | live | closing (spreads in dollars, exchange prices only)
 - `lineups(match_id, team_id, player, player_ref, position, starter, formation, source, taken_at)` (append-only)
 - `injuries(match_id, team_id, player, status, reason, importance, source_url, confidence, applied, taken_at,
-  expected_return, source)`; `applied` = confidence >= 0.7 (may be shown as fact), `source` = fpl | team_news
+  expected_return, source)`; `source` = fpl | espn (converted by code) | team_news (LLM, Sports Mole only);
+  `applied` = may be shown as fact (structured feeds: always; team_news: only if its evidence quote was found in
+  the source and names the player; the quote itself is never stored)
 - `news_holds(match_id, team_id, player, trigger, injury_id, lineup_taken_at, event_at, prediction_id,
   held_outcomes, sharp_source, sharp_taken_at, created_at, released_at, release_sharp_taken_at)`
 - `predictions(id, match_id, created_at, model_version, p_model_h/d/a, p_sharp_h/d/a, p_final_h/d/a,

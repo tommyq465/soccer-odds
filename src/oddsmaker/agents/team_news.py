@@ -2,25 +2,31 @@
 
 Run: python -m oddsmaker.agents.team_news [--hours 48] [--leagues EPL ..] [--dry-run]
 
-Pipeline (the LLM only extracts; deterministic code validates, stores and applies the rule):
-1. Gather, per scheduled match kicking off within --hours:
-   - FPL feed records already in `injuries` (EPL; written by ingest/fpl_injuries.py);
-   - the latest confirmed ESPN lineup in `lineups` (context only, never cited);
-   - pages from config/news_sources.yaml (owner-approved only), fetched with Playwright
-     (ingest/pages.py: robots.txt, >= 3 s spacing, cached, at most once a day).
-2. If that evidence changed since the last successful extraction for the match (hash in
-   data/cache/team_news/), ask the LLM for one record per player: player, team, status
-   (out/doubtful/available), reason, expected return, importance (key/rotation/fringe),
-   source URL and confidence.
-3. Validate each record deterministically: the team is one of the two teams, the source URL is
-   one of the citable sources given, and the player's name appears in that source's text.
-   Invalid records go back to the model as feedback (retry); after the last attempt only the
-   valid ones are kept.
-4. Store changes only (status or importance differs from the player's last team-news record) in
-   `injuries` with source='team_news'. applied = confidence >= 0.7: only those records may be
-   shown on the site as fact.
-5. Refresh news holds (pricing/news_hold.py): current value bets whose sharp price predates
-   new key-player news are held until a newer sharp price arrives.
+Structured feeds are converted by code; the LLM reads only preview text (owner decision
+2026-11-28):
+- FPL (EPL) is converted in ingest/fpl_injuries.py (status, expected return and importance by
+  rule). The LLM never sees FPL data.
+- ESPN injuries JSON is converted here by code into rows with source='espn'.
+- Sports Mole previews (config/news_sources.yaml) are fetched with Playwright (ingest/pages.py:
+  robots.txt, >= 3 s spacing, cached, at most once a day) and trimmed to their team-news section
+  (the "Team News" heading up to "We say:"). Only that section goes to the LLM.
+
+For each match whose preview section changed since the last successful extraction (hash in
+data/cache/team_news/), the LLM returns one record per player: player, team, status
+(out/doubtful/available), reason, expected return, importance (key/rotation/fringe), source URL
+and a short quote copied from the section. Code then:
+1. rejects records whose team is not one of the two teams, whose source URL was not given, or
+   whose player is not named in the section (sent back as feedback; after the last attempt only
+   the valid records are kept);
+2. runs the evidence check instead of trusting a self-reported confidence: applied (may be shown
+   as fact) only if the quote names the player and matches the section text at >= 90%
+   similarity after normalisation (case, whitespace, quote/dash styles, accents). A failed
+   quote is not retried; the record is kept unverified. confidence is
+   stored as 1.0 (quote verified) or 0.0 (not verified). The quote itself is never stored or
+   logged (owner condition: facts and URL only, never article text);
+3. stores changes only (status, importance or verification differ from the player's last
+   team-news record) in `injuries` with source='team_news', committing after each match;
+4. refreshes news holds (pricing/news_hold.py).
 
 Never used for backtests: LLM output exists only for live matches.
 """
@@ -28,9 +34,12 @@ Never used for backtests: LLM output exists only for live matches.
 from __future__ import annotations
 
 import argparse
+import difflib
 import hashlib
 import json
 import logging
+import re
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
@@ -40,26 +49,25 @@ from urllib.parse import urlsplit
 
 import yaml
 from pydantic import BaseModel, Field
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from oddsmaker.agents.llm import LLM, LLMError, get_llm
 from oddsmaker.config import CACHE_DIR, LEAGUES, REPO_ROOT
 from oddsmaker.db.models import Injury, Lineup, Match, Team
 from oddsmaker.ingest.common import PRICEABLE_STATUS
-from oddsmaker.ingest.fpl_injuries import SOURCE_URL as FPL_URL
 from oddsmaker.pricing.news_hold import TEAM_NEWS_SOURCE, normalize_name, refresh_holds
 
 log = logging.getLogger(__name__)
 
 AGENT = "team_news"
+ESPN_SOURCE = "espn"
 NEWS_SOURCES_YAML = REPO_ROOT / "config" / "news_sources.yaml"
 STATE_DIR = CACHE_DIR / "team_news"
-DISPLAY_MIN_CONFIDENCE = 0.7
 MAX_PAGE_CHARS = 40_000  # per page sent to the LLM; longer pages are cut to team mentions
-FPL_RECENT = timedelta(days=7)  # 'available' FPL records this recent are sent (returns)
 REASON_MAX = 80  # chars; a short fact such as "hamstring injury", never a quoted passage
 RETURN_MAX = 40  # chars; e.g. "early December"
+QUOTE_MAX = 200  # chars; the evidence quote (checked, then discarded)
 
 
 # --- config ----------------------------------------------------------------------------------
@@ -71,6 +79,11 @@ class NewsSource(BaseModel):
     kind: Literal["page", "index", "espn_injuries"] = "page"
     max_links: int = Field(2, ge=1, le=5)
     link_must_contain: str | None = None  # index only: followed links must contain this
+    # Pages: only the lines from a line matching section_start up to (not including) a line
+    # matching section_end are sent to the LLM (regexes, case-insensitive). A page without the
+    # start heading is skipped rather than sent whole.
+    section_start: str | None = None
+    section_end: str | None = None
     approved_on: date  # required: only owner-approved sources are ever fetched
     credit_name: str = ""  # shown with a link on the site wherever its facts appear
     credit_url: str = ""
@@ -98,7 +111,10 @@ class PlayerRecord(BaseModel):
     expected_return: str | None = Field(None, max_length=RETURN_MAX)
     importance: Literal["key", "rotation", "fringe"]
     source_url: str
-    confidence: float = Field(ge=0.0, le=1.0)
+    # Evidence for the evidence check; verified against the section text, never stored. No
+    # length limit here: an over-long quote just fails the check (unverified), it does not
+    # invalidate the reply.
+    quote: str = ""
 
 
 class TeamNewsOutput(BaseModel):
@@ -107,29 +123,30 @@ class TeamNewsOutput(BaseModel):
 
 SYSTEM = """You extract football (soccer) team news into structured records.
 
-You receive one upcoming match, its two teams, and evidence: citable sources (each with a
-source_url and its text) and context that must not be cited (a confirmed lineup, if any).
+You receive one upcoming match, its two teams, and the team-news section of a match preview
+(with its source_url). A confirmed lineup may follow as context; it must not be cited.
 
-Return one record per player who is mentioned in a citable source as injured, ill, suspended,
-doubtful, or returning to availability. For each record:
-- player: the name as written in the source.
+Return one record per player the section says is injured, ill, suspended, doubtful, a fitness
+concern, or back available after an absence. Cover BOTH teams: go through the home team's news,
+then the away team's. For each record:
+- player: the name as written in the section.
 - team: exactly one of the two team names given.
-- status: "out" (will not play), "doubtful" (may miss the match, e.g. a fitness test or a
-  25-75% chance), or "available" (fit / returned).
-- reason: the stated reason in a few words (e.g. "hamstring injury", "suspension"), at most
-  80 characters, in your own words; never copy a sentence from the source. Or null.
-- expected_return: as stated in the source, in a few words (e.g. "early December"), at most 40
-  characters, or null. Never invent one.
-- importance: "key" (a regular starter whose absence matters), "rotation" (plays often but not
-  always), or "fringe" (rarely plays). Judge from the sources and the lineup context.
-- source_url: the source_url of the citable source that states the status. Must be copied
-  exactly from the list.
-- confidence: from 0 to 1, how sure you are that the record is correct and current for this
-  match, based only on the cited text (stale, vague or conflicting text -> lower).
+- status: "out" if the section says he will miss the match (injured, suspended, ruled out,
+  not expected back until after the match); "doubtful" if it says he is a doubt, faces a
+  fitness test or may miss it; "available" if it says he is fit or back.
+- reason: the reason in a few words (e.g. "hamstring injury", "suspension"), at most 80
+  characters, in your own words. Or null.
+- expected_return: in a few words as stated (e.g. "early December"), at most 40 characters, or
+  null. Never invent one.
+- importance: "key" (a regular starter, e.g. in the possible starting lineup), "rotation"
+  (plays often but not always) or "fringe" (rarely plays).
+- source_url: copied exactly from the section header.
+- quote: a short quote (one clause, at most 200 characters) copied word for word from the
+  section, that names the player and states his status. Do not paraphrase.
 
-Rules: only players of these two teams; only facts stated in the citable sources; no player
-twice; no records for players merely listed as available in a lineup. Return {"records": []}
-when there is nothing to report."""
+Rules: only players of these two teams; only what the section states; no player twice; no
+records for players who are only listed in a lineup. Return {"records": []} when the section
+reports no absences."""
 
 
 # --- evidence --------------------------------------------------------------------------------
@@ -137,7 +154,7 @@ when there is nothing to report."""
 @dataclass
 class Evidence:
     url: str
-    kind: str  # fpl | page
+    kind: str  # page
     text: str
 
 
@@ -148,6 +165,7 @@ class MatchBundle:
     away_name: str
     citable: list[Evidence] = field(default_factory=list)
     lineup_context: str = ""
+    espn_rows: list[dict] = field(default_factory=list)  # converted by code, never to the LLM
 
     def team_ids(self) -> dict[str, str]:
         """Normalised team name or id -> team id."""
@@ -160,9 +178,9 @@ class MatchBundle:
         parts = [f"Match: {self.home_name} (home) v {self.away_name} (away), league {m.league}, "
                  f"kickoff {m.kickoff_utc:%Y-%m-%d %H:%M} UTC.",
                  f"Team names to use: \"{self.home_name}\" or \"{self.away_name}\".", "",
-                 "CITABLE SOURCES:"]
+                 "TEAM-NEWS SECTION:"]
         for e in self.citable:
-            parts += [f"--- source_url: {e.url} ({e.kind})", e.text, ""]
+            parts += [f"--- source_url: {e.url}", e.text, ""]
         if self.lineup_context:
             parts += ["CONTEXT, NOT CITABLE (confirmed lineups):", self.lineup_context]
         return "\n".join(parts)
@@ -179,28 +197,6 @@ def candidate_matches(session: Session, now: datetime, hours: float,
     return list(session.scalars(q.order_by(Match.kickoff_utc)))
 
 
-def fpl_evidence(session: Session, match: Match, names: dict[str, str],
-                 now: datetime) -> Evidence | None:
-    """The FPL feed's latest record per player for both teams (unavailable, or a recent return)."""
-    q = (select(Injury).where(Injury.team_id.in_((match.home_id, match.away_id)),
-                              Injury.source_url == FPL_URL,
-                              or_(Injury.source == "fpl", Injury.source.is_(None)),
-                              Injury.taken_at <= now)
-         .order_by(Injury.taken_at, Injury.id))
-    latest: dict[tuple[str, str], Injury] = {}
-    for r in session.scalars(q):
-        latest[(r.team_id, r.player)] = r
-    lines = []
-    for (team, player), r in sorted(latest.items()):
-        if r.status == "available" and now - r.taken_at > FPL_RECENT:
-            continue
-        lines.append(f"{player} ({names[team]}): FPL status {r.status}; news: "
-                     f"{r.reason or '(none)'}; updated {r.taken_at:%Y-%m-%d}")
-    if not lines:
-        return None
-    return Evidence(FPL_URL, "fpl", "\n".join(lines))
-
-
 def lineup_context(session: Session, match: Match, names: dict[str, str]) -> str:
     out = []
     for team in (match.home_id, match.away_id):
@@ -215,6 +211,27 @@ def lineup_context(session: Session, match: Match, names: dict[str, str]) -> str
         bench = ", ".join(p for p, s in rows if not s)
         out.append(f"{names[team]} starting XI ({last:%H:%M} UTC): {xi}. Bench: {bench}.")
     return "\n".join(out)
+
+
+def section(text: str, start: str | None, end: str | None) -> str | None:
+    """The lines from the first line matching ``start`` up to a line matching ``end``.
+
+    Photo-credit lines ("© ...") are dropped. Returns None when ``start`` is set but not found,
+    so a page without a team-news heading is never sent whole.
+    """
+    lines = text.splitlines()
+    if start:
+        i = next((k for k, ln in enumerate(lines) if re.search(start, ln.strip(), re.I)), None)
+        if i is None:
+            return None
+        lines = lines[i:]
+    if end:
+        j = next((k for k, ln in enumerate(lines) if k > 0 and re.search(end, ln.strip(), re.I)),
+                 None)
+        if j is not None:
+            lines = lines[:j]
+    keep = [ln for ln in lines if ln.strip() and not ln.strip().startswith("©")]
+    return "\n".join(keep)
 
 
 def trim_page(text: str, team_names: list[str], cap: int = MAX_PAGE_CHARS) -> str:
@@ -242,10 +259,14 @@ def _mentions_team(blob: str, team_names: list[str]) -> bool:
     return any(f" {normalize_name(n)} " in blob for n in team_names if normalize_name(n))
 
 
-# --- ESPN injuries JSON (owner-approved 2026-11-27) --------------------------------------------
+# --- ESPN injuries JSON (owner-approved 2026-11-27), converted by code -----------------------
 # The endpoint returned "injuries": [] for every league when it was approved, so the entry
 # layout below follows ESPN's injuries feeds for other sports and is parsed defensively: an
-# empty list, a missing key or an unexpected shape gives no evidence, never an error.
+# empty list, a missing key or an unexpected shape gives no rows, never an error.
+
+ESPN_OUT = ("out", "injured reserve", "suspension", "suspended")
+ESPN_DOUBTFUL = ("day-to-day", "questionable", "doubtful")
+
 
 class EspnInjuries:
     """Fetches each league's injuries JSON at most once per run (and per 6 h via the cache)."""
@@ -274,7 +295,7 @@ class EspnInjuries:
 
 
 def parse_espn_injuries(data) -> list[dict]:
-    """[{team, player, status, comment, return_date}] from an ESPN injuries payload."""
+    """[{team, player, status, type, return_date}] from an ESPN injuries payload."""
     out = []
     blocks = data.get("injuries") if isinstance(data, dict) else None
     if not isinstance(blocks, list):
@@ -296,64 +317,77 @@ def parse_espn_injuries(data) -> list[dict]:
                 continue
             details = e.get("details") if isinstance(e.get("details"), dict) else {}
             out.append({"team": team_e, "player": player, "status": e.get("status") or "",
-                        "comment": e.get("shortComment") or e.get("longComment") or "",
                         "type": details.get("type") or "",
                         "return_date": details.get("returnDate") or ""})
     return out
 
 
-def espn_injury_evidence(src: NewsSource, match: Match, home: list[str], away: list[str],
-                         espn: EspnInjuries) -> Evidence | None:
-    slug = LEAGUES[match.league].espn
-    rows = parse_espn_injuries(espn.league(slug))
-    norm = {normalize_name(n) for n in home + away}
-    lines = [f"{r['player']} ({r['team']}): ESPN status {r['status'] or '(none)'}; "
-             f"{r['type'] or ''} {r['comment']}".strip()
-             + (f"; return date {r['return_date']}" if r["return_date"] else "")
-             for r in rows if normalize_name(r["team"]) in norm]
-    if not lines:
-        return None
-    return Evidence(src.url.format(espn=slug), "espn_injuries", "\n".join(lines))
+def espn_status(raw: str) -> str | None:
+    s = (raw or "").strip().lower()
+    if s in ESPN_OUT:
+        return "out"
+    if s in ESPN_DOUBTFUL:
+        return "doubtful"
+    if s:
+        log.info("ESPN injury status %r not mapped; skipped", raw)
+    return None
+
+
+def espn_records(match: Match, home: list[str], away: list[str], espn: EspnInjuries
+                 ) -> list[dict]:
+    """ESPN injuries for the two teams, mapped by code: [{team_id, player, status, ...}]."""
+    rows = parse_espn_injuries(espn.league(LEAGUES[match.league].espn))
+    sides = {normalize_name(n): match.home_id for n in home}
+    sides.update({normalize_name(n): match.away_id for n in away})
+    out = []
+    for r in rows:
+        team_id, status = sides.get(normalize_name(r["team"])), espn_status(r["status"])
+        if team_id is None or status is None:
+            continue
+        out.append({"team_id": team_id, "player": r["player"], "status": status,
+                    "reason": (r["type"] or None) and r["type"][:REASON_MAX],
+                    "expected_return": (r["return_date"] or None)
+                    and r["return_date"][:RETURN_MAX]})
+    return out
 
 
 def page_evidence(sources: list[NewsSource], match: Match, home: list[str], away: list[str],
-                  fetcher, espn: EspnInjuries | None = None) -> list[Evidence]:
+                  fetcher) -> list[Evidence]:
     out = []
     for src in sources:
-        if match.league not in src.leagues:
-            continue
-        if src.kind == "espn_injuries":
-            ev = espn_injury_evidence(src, match, home, away, espn) if espn else None
-            if ev:
-                out.append(ev)
-            continue
-        if fetcher is None:
+        if match.league not in src.leagues or src.kind == "espn_injuries" or fetcher is None:
             continue
         page = fetcher.fetch(src.url)
         if page is None:
             continue
-        if src.kind == "page":
-            out.append(Evidence(page.url, "page", trim_page(page.text, home + away)))
-            continue
-        followed = []
-        host = urlsplit(src.url).netloc
-        for link in page.links:
-            blob = f"{link.get('text', '')} {link.get('href', '').replace('-', ' ')}"
-            href = link.get("href", "")
-            if urlsplit(href).netloc != host:  # never leave the approved site
+        urls = [src.url] if src.kind == "page" else _follow(src, page, home, away)
+        for url in urls:
+            sub = page if url == src.url else fetcher.fetch(url)
+            if sub is None:
                 continue
-            if src.link_must_contain and src.link_must_contain not in href:
+            text = section(sub.text, src.section_start, src.section_end)
+            if text is None:
+                log.warning("%s: no team-news section found; page skipped", url)
                 continue
-            if (href and href not in followed and _mentions_team(blob, home)
-                    and _mentions_team(blob, away)):
-                followed.append(href)
-            if len(followed) >= src.max_links:
-                break
-        for href in followed:
-            sub = fetcher.fetch(href)
-            if sub is not None:
-                out.append(Evidence(sub.url, "page", trim_page(sub.text, home + away)))
+            out.append(Evidence(sub.url, "page", trim_page(text, home + away)))
     return out
+
+
+def _follow(src: NewsSource, page, home: list[str], away: list[str]) -> list[str]:
+    followed = []
+    host = urlsplit(src.url).netloc
+    for link in page.links:
+        href = link.get("href", "")
+        blob = f"{link.get('text', '')} {href.replace('-', ' ')}"
+        if not href or urlsplit(href).netloc != host:  # never leave the approved site
+            continue
+        if src.link_must_contain and src.link_must_contain not in href:
+            continue
+        if href not in followed and _mentions_team(blob, home) and _mentions_team(blob, away):
+            followed.append(href)
+        if len(followed) >= src.max_links:
+            break
+    return followed
 
 
 def team_aliases(session: Session, team_id: str) -> list[str]:
@@ -377,38 +411,90 @@ def gather(session: Session, now: datetime, hours: float, leagues: list[str],
             t = session.get(Team, tid)
             names[tid] = t.name if t is not None else tid
         b = MatchBundle(m, names[m.home_id], names[m.away_id])
-        if m.league == "EPL":
-            ev = fpl_evidence(session, m, names, now)
-            if ev:
-                b.citable.append(ev)
-        if sources:
-            b.citable += page_evidence(sources, m, team_aliases(session, m.home_id),
-                                       team_aliases(session, m.away_id), fetcher, espn)
+        home, away = team_aliases(session, m.home_id), team_aliases(session, m.away_id)
+        b.citable = page_evidence(sources, m, home, away, fetcher)
+        if espn is not None and any(s.kind == "espn_injuries" and m.league in s.leagues
+                                    for s in sources):
+            b.espn_rows = espn_records(m, home, away, espn)
         b.lineup_context = lineup_context(session, m, names)
         bundles.append(b)
     return bundles
 
 
-# --- validation and storage ------------------------------------------------------------------
+# --- validation, evidence check and storage ---------------------------------------------------
+
+_QUOTE_CHARS = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201a": "'", "\u2032": "'",
+                              "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u2033": '"',
+                              "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-",
+                              "\u2014": "-", "\u2015": "-", "\u2212": "-", "\u00a0": " ",
+                              "\u00f8": "o", "\u00d8": "o", "\u0131": "i", "\u00df": "ss"})
+QUOTE_MIN_SIMILARITY = 0.90  # owner rule 2026-11-28: near-exact copies count as copied
+
+
+def _flat(text: str) -> str:
+    """Normalised for the quote check: typographic quotes/dashes unified, accents removed,
+    lower-cased, whitespace collapsed."""
+    t = unicodedata.normalize("NFKD", (text or "").translate(_QUOTE_CHARS))
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    return " ".join(t.split()).casefold()
+
+
+def quote_similarity(quote: str, text: str) -> float:
+    """Best similarity (0-1, difflib ratio) between ``quote`` and any same-length stretch of
+    ``text`` starting at a word boundary; both normalised with ``_flat``. 1.0 = exact copy."""
+    q, t = _flat(quote), _flat(text)
+    if not q or not t:
+        return 0.0
+    if q in t:
+        return 1.0
+    n, best = len(q), 0.0
+    starts = [0] + [i + 1 for i, c in enumerate(t) if c == " "]
+    sm = difflib.SequenceMatcher(autojunk=False)
+    sm.set_seq2(q)
+    for i in starts:
+        for m in (n - n // 10, n, n + n // 10):  # allow a few dropped / added characters
+            sm.set_seq1(t[i:i + m])
+            if sm.real_quick_ratio() <= best or sm.quick_ratio() <= best:
+                continue
+            best = max(best, sm.ratio())
+    return best
+
+
+def names_player(text: str, player: str) -> bool:
+    """The player's full name, or his last name as a whole word, appears in ``text``."""
+    t, p = f" {normalize_name(text)} ", normalize_name(player)
+    return bool(p) and (f" {p} " in t or f" {p.split()[-1]} " in t)
+
+
+def quote_verified(rec: PlayerRecord, bundle: MatchBundle) -> bool:
+    """Evidence check: the quote names the player, is at most QUOTE_MAX characters, and matches
+    a stretch of the cited section with similarity >= QUOTE_MIN_SIMILARITY after
+    normalisation (case, whitespace, quote/dash styles, accents)."""
+    src = next((e for e in bundle.citable if e.url == rec.source_url), None)
+    quote = rec.quote or ""
+    return (src is not None and 8 <= len(_flat(quote)) <= QUOTE_MAX
+            and names_player(quote, rec.player)
+            and quote_similarity(quote, src.text) >= QUOTE_MIN_SIMILARITY)
+
 
 def record_problems(rec: PlayerRecord, bundle: MatchBundle) -> list[str]:
+    """Hard problems: the record is dropped if they remain after the last attempt."""
     problems = []
     if normalize_name(rec.team) not in bundle.team_ids():
         problems.append(f"{rec.player}: team {rec.team!r} is not "
                         f"{bundle.home_name!r} or {bundle.away_name!r}")
     src = next((e for e in bundle.citable if e.url == rec.source_url), None)
     if src is None:
-        problems.append(f"{rec.player}: source_url {rec.source_url!r} is not one of the "
-                        "citable sources")
-    else:
-        text = normalize_name(src.text)
-        full, last = normalize_name(rec.player), normalize_name(rec.player).split()[-1:]
-        if full not in text and not (last and f" {last[0]} " in f" {text} "):
-            problems.append(f"{rec.player}: name not found in {rec.source_url}")
+        problems.append(f"{rec.player}: source_url {rec.source_url!r} is not the section's "
+                        "source_url")
+    elif not names_player(src.text, rec.player):
+        problems.append(f"{rec.player}: name not found in the section")
     return problems
 
 
 def check_output(out: TeamNewsOutput, bundle: MatchBundle) -> list[str]:
+    """Feedback for a retry: hard problems only. A failed quote is not retried (retries did not
+    fix copying in the first runs and cost minutes per match); the record is kept unverified."""
     problems, seen = [], set()
     for rec in out.records:
         problems += record_problems(rec, bundle)
@@ -420,6 +506,7 @@ def check_output(out: TeamNewsOutput, bundle: MatchBundle) -> list[str]:
 
 
 def valid_records(out: TeamNewsOutput | None, bundle: MatchBundle) -> list[PlayerRecord]:
+    """Records without hard problems (an unverified quote is kept, with applied = False)."""
     if out is None:
         return []
     keep, seen = [], set()
@@ -432,8 +519,9 @@ def valid_records(out: TeamNewsOutput | None, bundle: MatchBundle) -> list[Playe
     return keep
 
 
-def latest_team_news(session: Session, team_ids: tuple[str, str]) -> dict[tuple[str, str], Injury]:
-    q = (select(Injury).where(Injury.team_id.in_(team_ids), Injury.source == TEAM_NEWS_SOURCE)
+def _latest(session: Session, team_ids: tuple[str, str], source: str
+            ) -> dict[tuple[str, str], Injury]:
+    q = (select(Injury).where(Injury.team_id.in_(team_ids), Injury.source == source)
          .order_by(Injury.taken_at, Injury.id))
     return {(r.team_id, normalize_name(r.player)): r for r in session.scalars(q)}
 
@@ -442,23 +530,45 @@ def store_records(session: Session, bundle: MatchBundle, records: list[PlayerRec
                   now: datetime, dry_run: bool = False) -> Counter:
     stats = Counter()
     m = bundle.match
-    latest = latest_team_news(session, (m.home_id, m.away_id))
+    latest = _latest(session, (m.home_id, m.away_id), TEAM_NEWS_SOURCE)
     ids = bundle.team_ids()
     for rec in records:
         team_id = ids[normalize_name(rec.team)]
+        verified = quote_verified(rec, bundle)
+        stats["quote_verified" if verified else "quote_unverified"] += 1
         prev = latest.get((team_id, normalize_name(rec.player)))
-        if prev and (prev.status, prev.importance) == (rec.status, rec.importance):
+        if prev and (prev.status, prev.importance, prev.applied) == (
+                rec.status, rec.importance, verified):
             stats["unchanged"] += 1
             continue
         stats["new_records"] += 1
-        stats[f"conf>={DISPLAY_MIN_CONFIDENCE}" if rec.confidence >= DISPLAY_MIN_CONFIDENCE
-              else "low_confidence"] += 1
         if not dry_run:
             session.add(Injury(
                 match_id=m.id, team_id=team_id, player=rec.player, status=rec.status,
                 reason=rec.reason, importance=rec.importance, source_url=rec.source_url,
-                confidence=rec.confidence, applied=rec.confidence >= DISPLAY_MIN_CONFIDENCE,
-                taken_at=now, expected_return=rec.expected_return, source=TEAM_NEWS_SOURCE))
+                confidence=1.0 if verified else 0.0, applied=verified, taken_at=now,
+                expected_return=rec.expected_return, source=TEAM_NEWS_SOURCE))
+    session.flush()
+    return stats
+
+
+def store_espn(session: Session, bundle: MatchBundle, url: str, now: datetime,
+               dry_run: bool = False) -> Counter:
+    """ESPN rows by code: written when the player's status differs from his last ESPN row."""
+    stats = Counter()
+    m = bundle.match
+    latest = _latest(session, (m.home_id, m.away_id), ESPN_SOURCE)
+    for r in bundle.espn_rows:
+        prev = latest.get((r["team_id"], normalize_name(r["player"])))
+        if prev and prev.status == r["status"]:
+            continue
+        stats["espn_records"] += 1
+        if not dry_run:
+            session.add(Injury(
+                match_id=m.id, team_id=r["team_id"], player=r["player"], status=r["status"],
+                reason=r["reason"], importance=None, source_url=url, confidence=1.0,
+                applied=True, taken_at=now, expected_return=r["expected_return"],
+                source=ESPN_SOURCE))
     session.flush()
     return stats
 
@@ -484,6 +594,8 @@ def run(hours: float = 48, leagues: list[str] | None = None, dry_run: bool = Fal
         now: datetime | None = None, llm: LLM | None = None, fetcher=None,
         sources: list[NewsSource] | None = None, state_dir: Path = STATE_DIR,
         espn: EspnInjuries | None = None) -> dict:
+    import time
+
     from oddsmaker.db.schema import create_all
     from oddsmaker.db.session import get_engine, session_scope
     from oddsmaker.ingest.odds_api import load_bookmakers
@@ -494,28 +606,32 @@ def run(hours: float = 48, leagues: list[str] | None = None, dry_run: bool = Fal
     engine = engine or get_engine()
     create_all(engine)
     stats = Counter(sources=len(sources))
+    espn_src = next((x for x in sources if x.kind == "espn_injuries"), None)
     own_fetcher = fetcher is None and any(x.kind in ("page", "index") for x in sources)
-    if espn is None and any(x.kind == "espn_injuries" for x in sources):
+    if espn is None and espn_src is not None:
         espn = EspnInjuries()
     if own_fetcher:
         from oddsmaker.ingest.pages import PlaywrightFetcher
 
         fetcher = PlaywrightFetcher().__enter__()
+    llm_seconds: list[float] = []
     try:
         with session_scope(engine) as s:
             if own_fetcher:
                 fetcher.purge_text_older_than(timedelta(days=2))
             bundles = gather(s, now, hours, leagues, sources, fetcher, espn)
-            stats["matches_with_page"] = sum(
-                any(e.kind == "page" for e in b.citable) for b in bundles)
-            stats["matches_with_espn_injuries"] = sum(
-                any(e.kind == "espn_injuries" for e in b.citable) for b in bundles)
             stats["matches"] = len(bundles)
+            stats["matches_with_section"] = sum(bool(b.citable) for b in bundles)
             consecutive_failures = 0
             for b in bundles:
                 label = f"{b.home_name} v {b.away_name}"
+                if b.espn_rows and espn_src is not None:
+                    url = espn_src.url.format(espn=LEAGUES[b.match.league].espn)
+                    stats.update(store_espn(s, b, url, now, dry_run))
                 if not b.citable:
-                    stats["no_evidence"] += 1
+                    stats["no_section"] += 1
+                    if not dry_run:
+                        s.commit()
                     continue
                 if already_extracted(b, state_dir):
                     stats["evidence_unchanged"] += 1
@@ -524,6 +640,7 @@ def run(hours: float = 48, leagues: list[str] | None = None, dry_run: bool = Fal
                     stats["would_call_llm"] += 1
                     continue
                 llm = llm or get_llm()
+                t0 = time.monotonic()
                 try:
                     res = llm.ask(AGENT, SYSTEM, b.prompt(), TeamNewsOutput,
                                   check=lambda out, b=b: check_output(out, b))
@@ -540,16 +657,17 @@ def run(hours: float = 48, leagues: list[str] | None = None, dry_run: bool = Fal
                             break
                         continue
                     records = valid_records(exc.last_value, b)
+                    consecutive_failures = 0  # the provider answered
                     stats["partial_extractions"] += 1
                     log.warning("%s: %s; keeping %d valid records", label, exc, len(records))
+                llm_seconds.append(time.monotonic() - t0)
                 stats["llm_calls"] += 1
                 stats["records_extracted"] += len(records)
                 stats.update(store_records(s, b, records, now, dry_run))
-                if not dry_run:
-                    # Commit each match before marking it done, so a stopped run keeps the
-                    # records of every finished match and never skips an unsaved one later.
-                    s.commit()
-                    mark_extracted(b, state_dir, now)
+                # Commit each match before marking it done, so a stopped run keeps the
+                # records of every finished match and never skips an unsaved one later.
+                s.commit()
+                mark_extracted(b, state_dir, now)
             if not dry_run:
                 stats.update(refresh_holds(s, now, load_bookmakers().sharp))
             else:
@@ -557,6 +675,8 @@ def run(hours: float = 48, leagues: list[str] | None = None, dry_run: bool = Fal
     finally:
         if own_fetcher:
             fetcher.__exit__(None, None, None)
+    if llm_seconds:
+        stats["llm_minutes_per_match"] = round(sum(llm_seconds) / len(llm_seconds) / 60, 2)
     if llm is not None:
         stats["llm_cost_usd"] = round(llm.total_cost(), 6)
     totals = dict(stats)

@@ -413,14 +413,77 @@ def test_lineups_only_confirmed_with_11_starters(resolver):
 
 def test_fpl_status_mapping():
     m = fpl_injuries.map_player
-    assert m({"status": "a", "news": ""}) == ("available", None)
-    assert m({"status": "d", "news": "Knock", "chance_of_playing_next_round": 50}) == (
-        "doubtful", "Knock (chance of playing next round: 50%)")
+    now = datetime(2026, 11, 27, 12, tzinfo=UTC)
+    ko = datetime(2026, 11, 29, 15, tzinfo=UTC)
+    assert m({"status": "a", "news": ""}, ko, now) == ("available", None, None)
+    assert m({"status": "d", "news": "Knock - 50% chance of playing",
+              "chance_of_playing_next_round": 50}, ko, now) == (
+        "doubtful", "Knock - 50% chance of playing (chance of playing next round: 50%)", None)
     assert m({"status": "i", "news": "Hamstring injury - Expected back 30 Nov",
-              "chance_of_playing_next_round": 0})[0] == "out"
-    assert m({"status": "s", "news": "Suspended until 22 Nov"})[0] == "out"
-    assert m({"status": "u", "news": "Has joined Lyon on loan for the rest of the season"}) is None
-    assert m({"status": "u", "news": "Personal reasons"})[0] == "out"
+              "chance_of_playing_next_round": 0}, ko, now) == (
+        "out", "Hamstring injury - Expected back 30 Nov (chance of playing next round: 0%)",
+        "30 Nov")
+    assert m({"status": "s", "news": "Suspended until 5 Dec"}, ko, now)[::2] == ("out", "5 Dec")
+    assert m({"status": "u", "news": "Has joined Lyon on loan for the rest of the season"},
+             ko, now) is None
+    assert m({"status": "u", "news": "Has departed the club as a free agent."}, ko, now) is None
+    assert m({"status": "u", "news": "Has returned to Getafe CF"}, ko, now) is None
+    assert m({"status": "u", "news": "Personal reasons"}, ko, now)[0] == "out"
+
+
+def test_fpl_doubtful_with_a_return_after_kickoff_is_out():
+    """Owner rule 2026-11-28: 0% chance, or a return date after kickoff, means out."""
+    m = fpl_injuries.map_player
+    now = datetime(2026, 11, 27, 12, tzinfo=UTC)
+    p = {"status": "d", "news": "Calf injury - Expected back 2 Dec",
+         "chance_of_playing_next_round": 25}
+    assert m(p, datetime(2026, 11, 29, 15, tzinfo=UTC), now)[0] == "out"   # back after kickoff
+    assert m(p, datetime(2026, 12, 3, 20, tzinfo=UTC), now)[0] == "doubtful"  # back before it
+    assert m({**p, "chance_of_playing_next_round": 0}, datetime(2026, 12, 9, tzinfo=UTC),
+             now)[0] == "out"
+    # year rollover: "2 Jan" seen in late November is next January
+    assert fpl_injuries.return_date("Expected back 2 Jan", now).year == 2027
+
+
+def test_departed_player_already_logged_gets_one_closing_row(engine, monkeypatch):
+    """A player stored as injured who then leaves the club: one current 'out' row with
+    importance, then nothing; departed players never seen before are skipped."""
+    from oddsmaker.ingest.fpl_injuries import SOURCE_URL
+    payload = {"teams": [{"id": 1, "name": "Arsenal"}], "elements": [
+        {"team": 1, "status": "i", "news": "Knee injury", "chance_of_playing_next_round": 0,
+         "first_name": "A", "second_name": "B", "web_name": "B", "starts": 0},
+        {"team": 1, "status": "u", "news": "Has joined Lyon on loan for the season",
+         "chance_of_playing_next_round": 0, "first_name": "C", "second_name": "D",
+         "web_name": "D", "starts": 1}]}
+
+    class FakeClient:
+        network_calls = 0
+
+        def get_json(self, *a, **k):
+            return payload
+
+    monkeypatch.setattr(fpl_injuries, "make_client", lambda: FakeClient())
+    monkeypatch.setattr(fpl_injuries.TeamResolver, "from_config",
+                        classmethod(lambda cls: TeamResolver({("fpl", "Arsenal"): "ars"},
+                                                             {"ars": "EPL"})))
+    monkeypatch.setattr(fpl_injuries, "sync_teams", lambda s: None)
+    assert fpl_injuries.ingest(engine=engine, now=NOW)["new_records"] == 1  # only A B
+    payload["elements"][0].update(status="u", news="Has departed the club as a free agent.")
+    assert fpl_injuries.ingest(engine=engine, now=NOW + timedelta(hours=1))["new_records"] == 1
+    assert fpl_injuries.ingest(engine=engine, now=NOW + timedelta(hours=2))["new_records"] == 0
+    with session_scope(engine) as s:
+        rows = s.scalars(select(Injury).where(Injury.source_url == SOURCE_URL)
+                         .order_by(Injury.id)).all()
+        assert [(r.player, r.status, r.importance) for r in rows] == [
+            ("A B", "out", "fringe"), ("A B", "out", "fringe")]
+        assert "departed" in rows[-1].reason
+
+
+def test_fpl_importance_from_starts():
+    imp = fpl_injuries.importance
+    assert [imp({"starts": s}, 12) for s in (12, 8, 3, 0)] == ["key", "key", "rotation",
+                                                              "fringe"]
+    assert imp({"starts": 0}, 0) is None
 
 
 def test_fpl_ingest_is_a_change_log(engine, monkeypatch):

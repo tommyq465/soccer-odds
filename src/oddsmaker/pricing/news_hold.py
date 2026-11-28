@@ -10,9 +10,10 @@ when key-player news for its match arrived after the sharp price that judged it:
   of the starting XI, unless he was already recorded as out before that lineup. Only the first
   snapshot that omits him counts. The event time is the lineup's ``taken_at``.
 
-"Key" = the player's latest team-news record (``injuries.source = 'team_news'``) has importance
-'key'. Records of any confidence count: a hold only ever removes bets, so a low-confidence record
-may trigger one (it is still never shown on the site as fact).
+"Key" = the player's latest record that has an importance says 'key': FPL rows (by code, from his
+share of league starts) or team-news records (LLM, from Sports Mole). Unverified records count
+too: a hold only ever removes bets, so a record whose quote failed the evidence check may trigger
+one (it is still never shown on the site as fact).
 
 A bet is held while an event for its match has ``event_at`` > the bet's deciding sharp
 ``taken_at``. It needs no explicit release: once a sharp price taken after the event exists, the
@@ -80,6 +81,8 @@ def same_player(a: str, b: str) -> bool:
     if na == nb:
         return True
     ta, tb = na.split(), nb.split()
+    if len(ta) >= 2 and sorted(ta) == sorted(tb):
+        return True  # same words, other order: 'Mitoma Kaoru' ~ 'Kaoru Mitoma'
     short, long_ = sorted((ta, tb), key=len)
     if (len(short) >= 2 and len(long_) > len(short) and short[0] == long_[0]
             and set(short) <= set(long_)):
@@ -100,12 +103,17 @@ def _injury_rows(session: Session, team_ids: Iterable[str], as_of: datetime) -> 
 
 
 def key_players(rows: list[Injury], team_id: str, as_of: datetime) -> list[str]:
-    """Players whose latest team-news record (taken_at <= as_of) marks them 'key'."""
-    latest: dict[str, Injury] = {}
-    for r in rows:
-        if r.team_id == team_id and r.source == TEAM_NEWS_SOURCE and r.taken_at <= as_of:
-            latest[normalize_name(r.player)] = r
-    return [r.player for r in latest.values() if r.importance == KEY]
+    """Players whose latest record with an importance (taken_at <= as_of) marks them 'key'.
+
+    Importance comes from FPL rows (code: share of league starts) and team-news records (LLM,
+    Sports Mole). Names are matched across sources with ``same_player``.
+    """
+    latest: list[Injury] = []  # one per player, newest wins
+    for r in rows:  # time order
+        if r.team_id != team_id or r.importance is None or r.taken_at > as_of:
+            continue
+        latest = [x for x in latest if not same_player(x.player, r.player)] + [r]
+    return [r.player for r in latest if r.importance == KEY]
 
 
 def _canonical(player: str, keys: list[str]) -> str | None:

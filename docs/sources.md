@@ -145,6 +145,62 @@ below are from reading each site's robots.txt and terms on 2026-11-19 (via a web
 | Ligue 1 / Lega Serie A official | LIGUE1 / SERIEA | allowed | reproduction needs written authorisation (Ligue 1); Serie A terms not retrieved | no injury page found |
 | Premier Injuries, Transfermarkt, BBC Sport | - | could not be read (HTTP 403 / fetch refused) | unknown | not proposed |
 
+## Groq (LLM provider; data terms checked 2026-11-28)
+
+**Use:** the team-news, data-QA and review agents call GroqCloud on the free plan (`openai/gpt-oss-120b`,
+fallback `openai/gpt-oss-20b`). We send the team-news section of a Sports Mole preview (team-news agent), failed
+validation rows (data-QA) or our own computed figures (review). No credentials and no personal data beyond
+footballers' names and injury status.
+
+**Which document applies:** API inputs and outputs are covered by the **GroqCloud Services Agreement**
+(https://console.groq.com/docs/legal/services-agreement, last modified 2026-06-22) and the **Customer Data
+Processing Addendum** (https://console.groq.com/docs/legal/customer-data-processing-addendum, effective
+2025-10-15). The website Terms of Use (https://groq.com/terms-of-use) say they "do not apply to you in connection
+with your use of Groq's cloud services". The Privacy Policy (https://groq.com/privacy-policy, effective
+2025-11-12) says it does not apply to Customer Data.
+
+**What they say (short quotes, read via a web-fetch tool):**
+- **No training:** "Groq is not permitted to use Inputs or Outputs for training or fine-tuning any AI Model
+  Services or other models" unless the customer allows it (Services Agreement 4.2). The page doesn't limit
+  this to paid plans.
+- **Retention** (https://console.groq.com/docs/your-data): "By default, Groq does not retain customer data
+  for inference requests." Inputs and outputs may be logged temporarily, only to troubleshoot reliability or
+  investigate suspected abuse, and "These logs are retained for up to 30 days". Data is stored in Google Cloud
+  in the United States.
+- **Zero data retention:** the your-data page says "All customers may enable Zero Data Retention (ZDR) in Data
+  Controls settings". The Services Agreement says "Eligible Customers" may. The two pages disagree; the Console
+  shows whether our account can switch it on.
+- **Free plan:** no page found treats free-plan inputs or outputs differently for training, retention or
+  access. "Certain Cloud Services ... may be designated as fee-free" (5.1). From a summary of the agreement's
+  second half, not read verbatim: liability for free and beta services is capped, and free services carry no
+  indemnity (14.2, 15.3(c)).
+- **Content rights:** the customer "represents and warrants that it and its Authorized Users have all rights,
+  licenses, and permissions required" to submit Inputs (4.2).
+- **Other conditions:** users must be 18 or older. The Acceptable Use Policy
+  (https://console.groq.com/docs/legal/ai-policy) bans illegal or infringing use and "automated decisions that
+  have a material detrimental impact on individual rights without human supervision in high-risk domains"
+  (including finance). The agreement bans use "in a manner intended to avoid incurring Fees" (6.3).
+- **Access:** sub-processors are allowed under the DPA (list at https://trust.groq.com/subprocessors, not read).
+  Employee access "follows the principle of least privilege". No page read mentions human review of
+  prompts, except the abuse/reliability logs above.
+
+**How our use compares:**
+- Training: Groq may not train on the Sports Mole text we send, and by default it isn't kept.
+- Content rights: this is the one point that needs the owner's judgment. We send Sports Mole's own text to a
+  third-party processor so that facts can be extracted. That fits "personal, private, and non-commercial" use
+  (a private student project; facts are stored, the text isn't kept or republished), but Sports Mole's terms
+  don't mention processing by a service provider. Sending only the team-news section, as now, keeps the
+  excerpt as small as possible.
+- Acceptable use: no automated decisions about people. The site gives information, not bets placed for anyone.
+- Fees: the fallback model is not fee avoidance. It uses one account and one key, and Groq publishes a
+  separate daily limit for each model (`docs/schedule.md`).
+- Models: `gpt-oss-120b/20b` are production models, not beta. A beta model could fall outside the DPA
+  (Services Agreement 3.6).
+
+**Owner actions (open):** turn on Zero Data Retention in the Groq Console (Data Controls) if the account is
+eligible: it removes the 30-day logs, and we use neither batch nor fine-tuning. Confirm that sending the
+Sports Mole team-news section to Groq is acceptable (see above).
+
 ## Website display (Phase 7, owner decision 2026-11-28)
 
 The Streamlit site shows Sports Mole and ESPN injury facts (extracted facts only, each with a link to its source)

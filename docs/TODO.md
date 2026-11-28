@@ -274,8 +274,10 @@ Deferred items. Check this file at the start of every phase.
   fixtures refreshed only yesterday..+10 days. `ingest/fixtures.oldest_unfinished` now widens the window back to
   the oldest unfinished match (max 14 days; ESPN cross-check stays on the usual window). Check after the next
   daily run that check 8b is clean and the Track record page counts those matches.
-- [ ] **Groq data terms not recorded:** Sports Mole team-news text is sent to Groq. Read Groq's free-plan
-  terms (data use and retention) and record them in `docs/sources.md`.
+- [x] **Groq data terms** read and recorded 2026-11-28 (`docs/sources.md`, "Groq"): no training on inputs or
+  outputs, nothing kept by default, abuse/reliability logs up to 30 days, ZDR available, and no free-plan
+  difference found. Owner actions still open: turn on ZDR in the Groq Console if eligible, and decide whether
+  sending the Sports Mole team-news section to Groq fits Sports Mole's personal-use terms.
 - [ ] FPL and Kalshi terms were never read (only robots/rate limits). Read them before any public display.
 - [ ] Not done in Phase 8 (still open above): Understat/xG model, ESPN injuries schema, quote-verification
   re-check, dependency pinning, 404 caching, optional CI workflow.

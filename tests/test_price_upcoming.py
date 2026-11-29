@@ -264,3 +264,34 @@ def test_picks_can_be_recomputed_from_the_database_alone(engine, monkeypatch):
         assert r["ev"] == pytest.approx(expected_value(p_final, r["price"]), abs=1e-12)
         assert r["stake_frac"] == pytest.approx(stake_fraction(p_final, r["price"]), abs=1e-12)
         assert r["sharp_taken_at"] is not None
+
+
+def test_run_stores_component_models_without_changing_prices_or_picks(engine, monkeypatch):
+    """p_elo_* / p_dc_* are stored for display; p_model, p_final, EV and picks are the same as
+    without them (w = 0: fair odds = devigged Pinnacle)."""
+    from sqlalchemy import select
+
+    from oddsmaker.db.models import Pick, Prediction
+
+    with session_scope(engine) as s:
+        insert_odds_snapshots(s, [
+            snap(1, "odds_api", "pinnacle", NOW - timedelta(hours=1), 2.02, 3.62, 3.92),
+            snap(1, "odds_api", "fanduel", NOW - timedelta(hours=1), 2.20, 3.30, 3.50),
+            snap(2, "odds_api", "pinnacle", NOW - timedelta(hours=1), 2.50, 3.30, 2.95),
+        ])
+    monkeypatch.setattr(pu, "load_pricing_params", lambda: params())
+    parts = {1: {"elo": (0.54, 0.24, 0.22), "dc_goals": (0.46, 0.26, 0.28)}}  # match 2: none
+    model = {1: (0.50, 0.25, 0.25), 2: (0.40, 0.30, 0.30)}
+    monkeypatch.setattr(pu, "league_model_probabilities", lambda e, lg, c, h, pm: live.ModelOutput(
+        model if lg == "EPL" else {}, {"elo": "elo-v1", "dc_goals": "dc-v1"}, 1000, parts))
+    pu.run(leagues=["EPL"], engine=engine, now=NOW)
+    with session_scope(engine) as s:
+        p1, p2 = s.scalars(select(Prediction).order_by(Prediction.match_id)).all()
+        pick = s.scalars(select(Pick)).one()
+        assert (p1.p_elo_h, p1.p_elo_d, p1.p_elo_a) == (0.54, 0.24, 0.22)
+        assert (p1.p_dc_h, p1.p_dc_d, p1.p_dc_a) == (0.46, 0.26, 0.28)
+        assert (p1.p_model_h, p1.p_model_d, p1.p_model_a) == (0.50, 0.25, 0.25)
+        assert p1.p_final_h == pytest.approx(p1.p_sharp_h)  # w = 0
+        assert (pick.outcome, pick.price) == ("H", 2.20)
+        assert pick.ev == pytest.approx(p1.p_final_h * 2.20 - 1)
+        assert p2.p_elo_h is None and p2.p_dc_a is None  # no parts: NULL, not 0

@@ -7,7 +7,7 @@ calls. Database reads are cached for 5 minutes (`webui.CACHE_TTL`).
 | Page | Shows |
 |---|---|
 | Value bets | current, unheld value bets: match, pick, fair odds, best Indiana price and book, edge, quarter-Kelly stake, age of the deciding sharp price |
-| Matches | league tabs, American/decimal toggle; per match fair odds / best price (book) / edge with a white "value" badge (bold black text) at or above MIN_EV and an outlined grey "held" badge; details: every book's price, line movement, injuries as of kickoff (shown records only, credited), news holds, review-agent sentence |
+| Matches | league tabs, American/decimal toggle; per match fair odds / best price (book) / edge with a white "value" badge (bold black text) at or above MIN_EV and an outlined grey "held" badge; a "Why this price" paragraph (fixed template, `webdata.why_this_price`); details: every book's price, line movement, injuries as of kickoff (shown records only, credited), news holds, review-agent sentence |
 | Track record | picks made since the 2026-11-16 freeze (each match + outcome once): ROI flat and quarter-Kelly, average CLV with coverage, beat-the-close rate, calibration of picks and of all fair odds |
 | How it works | fair odds, Shin devig, edge, CLV, why w = 0, the three AI agents |
 
@@ -130,5 +130,12 @@ gitignored `secrets.toml`; never in `.env`, the repo or GitHub Actions.
 - Injuries are read by team and time, not by `match_id`. Team-news and ESPN rows older than 10
   days before kickoff are not shown (those sources never write a "back fit" row when a player
   drops out of the news); FPL rows have no cut-off (FPL writes an "available" row).
+- "Why this price" is a fixed template over stored numbers (no LLM, no API): the devigged sharp
+  price (`predictions.p_sharp_*`, Pinnacle or Kalshi), our Elo and Dixon-Coles models
+  (`p_elo_*`, `p_dc_*`, stored since 2026-11-28; older predictions fall back to `p_model_*`, their
+  average), each team's last five matches (team's goals
+  first; a kicked-off match without a score says "score not in yet") and its home or away record
+  this season, the shown absences with key players named and credited, and the favorite's move at
+  the prediction's sharp book since our first snapshot of it. Missing parts are left out or say so.
 - Review sentences come from `pick_explanations` (append-only, written by the weekly review after
   its number check). Bets made since the last weekly run show "No explanation yet".

@@ -27,6 +27,8 @@ Pricing rules are frozen (docs/TODO.md, 2026-11-16) and come from config/pricing
   row records why. It stands again once a newer sharp price judges it. Holds only remove bets.
 - MIN_EV comes from config/pricing.yaml (user decision 2026-11-19); a different MIN_EV in .env
   is ignored with a warning.
+- The Elo and Dixon-Coles probabilities averaged into p_model are stored too (p_elo_*, p_dc_*,
+  user-approved 2026-11-28) for the site's "Why this price"; they are not inputs to anything.
 - Appended to predictions (append-only) with model_version and created_at; each 'bet' outcome
   becomes a pick. A match whose latest prediction has the same model_version, probabilities
   (p_model to 4 dp, p_sharp to 6 dp) and sharp snapshot time is skipped, so re-running is
@@ -91,6 +93,17 @@ def model_version(params, versions: dict[str, str]) -> str:
 
 
 NO_FRESH_SHARP = "no_fresh_sharp"
+COMPONENT_COLUMNS = {"elo": "p_elo", "dc_goals": "p_dc"}  # ModelOutput.parts key -> column
+
+
+def component_columns(parts: dict[str, tuple]) -> dict[str, float]:
+    """Prediction columns for the component models (display only: they change no probability,
+    pick or skip decision). Components the configured p_model does not use stay NULL."""
+    out = {}
+    for comp, col in COMPONENT_COLUMNS.items():
+        if comp in parts:
+            out.update({f"{col}_{o}": float(v) for o, v in zip("hda", parts[comp], strict=True)})
+    return out
 
 
 def price_matches(model: dict[int, tuple], sharp: pd.DataFrame, prices: pd.DataFrame, params,
@@ -220,11 +233,13 @@ def run(days: int = 10, leagues: list[str] | None = None, dry_run: bool = False,
     stats = Counter()
 
     model: dict[int, tuple] = {}
+    parts: dict[int, dict[str, tuple]] = {}  # component probabilities, stored for display only
     versions: dict[str, str] = {}
     for lg in leagues:
         out = league_model_probabilities(engine, lg, cutoff, pd.Timedelta(days=days),
                                          params.p_model)
         model.update(out.probs)
+        parts.update(out.parts)
         versions.update(out.versions)
         log.info("%s: %d upcoming matches modelled (trained on %d matches)", lg, len(out.probs),
                  out.n_train)
@@ -269,7 +284,8 @@ def run(days: int = 10, leagues: list[str] | None = None, dry_run: bool = False,
                 p_sharp_h=r["ps_h"], p_sharp_d=r["ps_d"], p_sharp_a=r["ps_a"],
                 p_final_h=r["pf_h"], p_final_d=r["pf_d"], p_final_a=r["pf_a"],
                 sharp_source=r["sharp_source"],
-                sharp_taken_at=pd.Timestamp(r["sharp_taken_at"]).to_pydatetime())
+                sharp_taken_at=pd.Timestamp(r["sharp_taken_at"]).to_pydatetime(),
+                **component_columns(parts.get(r["match_id"], {})))
             new_preds.append(pred)
             if held:
                 hold_rows.append((pred, r["match_id"], held, held_sharp))

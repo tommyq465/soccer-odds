@@ -161,6 +161,21 @@ def details(m: pd.Series) -> None:
             st.markdown(f"_{webui.md(e)}_")
 
 
+def why_this_price(m: pd.Series) -> None:
+    """Fixed-template summary from stored numbers (webdata.why_this_price): no LLM, no API."""
+    sentences = webdata.why_this_price(board, m, credits, lambda x: webui.odds(x, fmt))
+    if not sentences:
+        return
+    parts = []
+    for s in sentences:
+        text = webui.md(s.text)
+        if s.credits:
+            src = ", ".join(f"[{webui.md(n)}]({u})" if u else webui.md(n) for n, u in s.credits)
+            text = f"{text[:-1]} (source: {src})." if text.endswith(".") else text
+        parts.append(text)
+    st.markdown("**Why this price**  \n" + " ".join(parts))
+
+
 def card(m: pd.Series) -> None:
     with st.container(border=True):
         st.markdown(f"#### {m['home']} vs {m['away']}")
@@ -173,6 +188,7 @@ def card(m: pd.Series) -> None:
                    f"{webui.sharp_label(pred['sharp_source'])} as of "
                    f"{webui.age(pred['sharp_taken_at'], board.now)}")
         st.markdown(card_table(rows), unsafe_allow_html=True)
+        why_this_price(m)
         with st.expander("Details: all books, line movement, injuries"):
             details(m)
 

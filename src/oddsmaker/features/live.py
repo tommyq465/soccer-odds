@@ -13,7 +13,7 @@ expected-goals adjustment).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
@@ -36,6 +36,9 @@ class ModelOutput:
     probs: dict[int, tuple[float, float, float]]  # match_id -> (p_h, p_d, p_a)
     versions: dict[str, str]  # component -> model_version
     n_train: int
+    # match_id -> component ("elo", "dc_goals") -> (p_h, p_d, p_a): the parts averaged into
+    # probs, stored for display only
+    parts: dict[int, dict[str, tuple[float, float, float]]] = field(default_factory=dict)
 
 
 def upcoming_fixtures(matches: pd.DataFrame, cutoff: pd.Timestamp,
@@ -62,14 +65,16 @@ def model_probabilities(history: pd.DataFrame, fixtures: pd.DataFrame, cutoff: p
         fits["elo"] = elo.fit_elo(history, cutoff)
     if "dc_goals" in components:
         fits["dc_goals"] = dc.fit_goals(history, cutoff, xi=xi)
-    probs = {}
+    probs, by_part = {}, {}
     for mid, home, away in zip(fixtures["match_id"], fixtures["home_id"], fixtures["away_id"],
                                strict=True):
         parts = np.array([fits[c].predict(home, away) for c in components])
         p = parts.mean(axis=0)
         probs[int(mid)] = (float(p[0]), float(p[1]), float(p[2]))
+        by_part[int(mid)] = {c: (float(q[0]), float(q[1]), float(q[2]))
+                             for c, q in zip(components, parts, strict=True)}
     return ModelOutput(probs, {c: fits[c].model_version for c in components},
-                       max(f.n_matches for f in fits.values()))
+                       max(f.n_matches for f in fits.values()), by_part)
 
 
 def league_model_probabilities(engine: Engine, league: str, cutoff: pd.Timestamp,

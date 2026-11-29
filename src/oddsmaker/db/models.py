@@ -232,6 +232,15 @@ class Prediction(Base):
     p_final_h: Mapped[float] = mapped_column(Float)
     p_final_d: Mapped[float] = mapped_column(Float)
     p_final_a: Mapped[float] = mapped_column(Float)
+    # The component models behind p_model (elo_dc_avg = their mean), for display only ("Why this
+    # price" on the site); they feed nothing. NULL on predictions made before 2026-11-28 and for a
+    # component the configured p_model does not use. Added 2026-11-28 (user-approved).
+    p_elo_h: Mapped[float | None] = mapped_column(Float)
+    p_elo_d: Mapped[float | None] = mapped_column(Float)
+    p_elo_a: Mapped[float | None] = mapped_column(Float)
+    p_dc_h: Mapped[float | None] = mapped_column(Float)
+    p_dc_d: Mapped[float | None] = mapped_column(Float)
+    p_dc_a: Mapped[float | None] = mapped_column(Float)
 
 
 class Pick(Base):

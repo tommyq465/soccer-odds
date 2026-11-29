@@ -89,7 +89,8 @@ tests/  reports/  docs/  .github/workflows/
 - `news_holds(match_id, team_id, player, trigger, injury_id, lineup_taken_at, event_at, prediction_id,
   held_outcomes, sharp_source, sharp_taken_at, created_at, released_at, release_sharp_taken_at)`
 - `predictions(id, match_id, created_at, model_version, p_model_h/d/a, p_sharp_h/d/a, p_final_h/d/a,
-  sharp_source, sharp_taken_at)`
+  sharp_source, sharp_taken_at, p_elo_h/d/a, p_dc_h/d/a)`; p_elo/p_dc are the components averaged into
+  p_model, nullable (NULL before 2026-11-28), display only, never inputs (approved 2026-11-28)
 - `picks(id, prediction_id, outcome, bookmaker, price, ev, stake_frac, sharp_source, sharp_taken_at, p_sharp,
   closing_price, clv, result)` (the sharp price that judged the pick)
 - `pick_explanations(pick_id, sentence, model, created_at)` (append-only; weekly review's checked sentence per

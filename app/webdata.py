@@ -16,6 +16,7 @@ Streamlit Community Cloud):
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -47,6 +48,7 @@ HORIZON_DAYS = 10  # matches shown: kickoffs in the next 10 days (the pricing jo
 # a player simply drops out of the news, so older rows are not shown as current. FPL writes an
 # 'available' row when a player returns, so its rows need no cut-off.
 NEWS_LOOKBACK = timedelta(days=10)
+FORM_DAYS = 400  # results read for form: enough for the last 5 and this season's record
 SMALL_SAMPLE = 100  # below this many settled picks the track record says the sample is small
 
 BOOK_NAMES = {
@@ -116,6 +118,9 @@ class Board:
     books: tuple[str, ...] = ()
     sharp: str = "pinnacle"
     team_names: dict[str, str] = field(default_factory=dict)
+    # past matches of the teams involved (kicked off before now, last FORM_DAYS): for "Why this
+    # price". Rows without a score are kept, so a result that is not in yet is reported as such.
+    results: pd.DataFrame = field(default_factory=pd.DataFrame)
 
 
 def load_board(engine: Engine, now: datetime | None = None, days: int = HORIZON_DAYS,
@@ -124,13 +129,17 @@ def load_board(engine: Engine, now: datetime | None = None, days: int = HORIZON_
     sharp, books = load_books(root)
     with engine.connect() as conn:
         names = dict(conn.execute(select(Team.id, Team.name)).all())
-        m = _frame(conn, select(Match.id, Match.league, Match.kickoff_utc, Match.home_id,
-                                Match.away_id).where(
+        m = _frame(conn, select(Match.id, Match.league, Match.season, Match.kickoff_utc,
+                                Match.home_id, Match.away_id).where(
             Match.status == "scheduled", Match.kickoff_utc > now,
             Match.kickoff_utc <= now + timedelta(days=days)).order_by(Match.kickoff_utc))
         ids = [int(i) for i in m["id"]] if not m.empty else []
         teams = sorted(set(m["home_id"]) | set(m["away_id"])) if ids else []
-        preds = _frame(conn, select(Prediction.__table__).where(
+        # only the columns the database has: the read-only site cannot add p_elo_* / p_dc_*
+        # (added 2026-11-28), so it also works against a database not migrated yet
+        have = {c["name"] for c in inspect(conn).get_columns(Prediction.__tablename__)}
+        pcols = [c for c in Prediction.__table__.c if c.name in have]
+        preds = _frame(conn, select(*pcols).where(
             Prediction.match_id.in_(ids), Prediction.created_at <= now))
         snaps = _frame(conn, select(
             OddsSnapshot.match_id, OddsSnapshot.source, OddsSnapshot.bookmaker,
@@ -139,6 +148,10 @@ def load_board(engine: Engine, now: datetime | None = None, days: int = HORIZON_
             OddsSnapshot.match_id.in_(ids), OddsSnapshot.source.in_(("odds_api", "kalshi")),
             OddsSnapshot.kind.in_(("opening", "pre_close")), OddsSnapshot.taken_at <= now))
         holds = _frame(conn, select(NewsHold.__table__).where(NewsHold.match_id.in_(ids)))
+        res = _frame(conn, select(Match.id, Match.season, Match.kickoff_utc, Match.home_id,
+                                  Match.away_id, Match.home_goals, Match.away_goals).where(
+            Match.home_id.in_(teams) | Match.away_id.in_(teams), Match.kickoff_utc < now,
+            Match.kickoff_utc >= now - timedelta(days=FORM_DAYS)).order_by(Match.kickoff_utc))
         inj = _frame(conn, select(Injury.__table__).where(
             Injury.team_id.in_(teams), Injury.taken_at <= now).order_by(Injury.taken_at,
                                                                         Injury.id))
@@ -160,7 +173,7 @@ def load_board(engine: Engine, now: datetime | None = None, days: int = HORIZON_
         kick = snaps["match_id"].map(m.set_index("id")["kickoff_utc"])
         snaps = _in_bounds(snaps[snaps["taken_at"] < kick])
     picks = _attach_picks(picks, preds, holds, expl)
-    return Board(now, m, preds, latest, snaps, picks, holds, inj, books, sharp, names)
+    return Board(now, m, preds, latest, snaps, picks, holds, inj, books, sharp, names, res)
 
 
 def _attach_picks(picks: pd.DataFrame, preds: pd.DataFrame, holds: pd.DataFrame,
@@ -303,6 +316,229 @@ def line_history(board: Board, match_id: int, outcome: str) -> pd.DataFrame:
     if not parts:
         return pd.DataFrame(columns=["taken_at", "line", "decimal"])
     return pd.concat(parts, ignore_index=True).dropna().sort_values("taken_at")
+
+
+# --- why this price --------------------------------------------------------------------------
+# A fixed template over stored numbers: no LLM, no network. Each sentence states what the data
+# shows; a part whose data is missing is left out or says it is not available.
+
+AGREE_PTS = 0.03  # model and market "agree" when every outcome is within 3 percentage points
+MAX_KEY_NAMED = 3  # key absentees named per team before "and n more"
+SHARP_NAMES = {"odds_api:pinnacle": "Pinnacle", "kalshi:kalshi": "Kalshi"}
+
+
+@dataclass
+class Sentence:
+    text: str  # plain text; the page escapes it
+    credits: list[tuple[str, str | None]] = field(default_factory=list)  # (name, url) sources
+
+
+def _decimal(x: float) -> str:
+    return f"{x:.2f}"
+
+
+def _pct0(p: float) -> str:
+    return f"{p * 100:.0f}%"
+
+
+def _probs(row, prefix: str) -> dict[str, float] | None:
+    vals = [row.get(f"{prefix}_{o.lower()}") for o in OUTCOMES]
+    if any(v is None or pd.isna(v) for v in vals):
+        return None
+    return dict(zip(OUTCOMES, (float(v) for v in vals), strict=True))
+
+
+def _favorite(p: dict[str, float]) -> str:
+    """The team (H or A) with the higher probability; the draw is never called the favorite."""
+    return "H" if p["H"] >= p["A"] else "A"
+
+
+def _market_sentence(p: dict[str, float], names: dict[str, str], source: str | None) -> str:
+    src = SHARP_NAMES.get(source or "")
+    tail = (f" ({src}'s price with the bookmaker margin removed)" if src == "Pinnacle"
+            else " (the Kalshi exchange midpoint)" if src == "Kalshi" else "")
+    if p["D"] > max(p["H"], p["A"]):
+        return (f"The market sees a draw as the likeliest result at {_pct0(p['D'])}, with "
+                f"{names['H']} at {_pct0(p['H'])} and {names['A']} at {_pct0(p['A'])}{tail}.")
+    f = _favorite(p)
+    o = "A" if f == "H" else "H"
+    return (f"The market makes {names[f]} {_pct0(p[f])} favorites, with {names[o]} at "
+            f"{_pct0(p[o])} and the draw at {_pct0(p['D'])}{tail}.")
+
+
+def _lean(pm: dict[str, float], ps: dict[str, float]) -> str | None:
+    """None when every outcome is within AGREE_PTS of the market, else the outcome (H/D/A) the
+    model rates highest above the market."""
+    diff = {k: pm[k] - ps[k] for k in OUTCOMES}
+    if max(abs(v) for v in diff.values()) <= AGREE_PTS + 1e-9:
+        return None
+    return max(OUTCOMES, key=lambda k: diff[k])
+
+
+def _model_sentence(pm: dict[str, float], ps: dict[str, float] | None, names: dict[str, str],
+                    version: str, elo: dict[str, float] | None = None,
+                    dc: dict[str, float] | None = None) -> str:
+    f = _favorite(ps or pm)
+    o = "A" if f == "H" else "H"
+    label = {"H": names["H"], "A": names["A"], "D": "the draw"}
+
+    def three(p):
+        return (f"{names[f]} at {_pct0(p[f])}, {names[o]} at {_pct0(p[o])} and the draw at "
+                f"{_pct0(p['D'])}")
+
+    if elo is not None and dc is not None:  # component models stored (predictions since 11-28)
+        head = f"Our Elo model has {three(elo)}; our Dixon-Coles model has {three(dc)}"
+        if ps is None:
+            return head + "."
+        le, ld = _lean(elo, ps), _lean(dc, ps)
+        if le is None and ld is None:
+            return head + ", both in line with the market."
+        if le == ld:
+            return head + f", both leaning more towards {label[le]} than the market does."
+        e = "Elo agrees with the market" if le is None else f"Elo leans towards {label[le]}"
+        d = ("Dixon-Coles agrees with it" if ld is None
+             else f"Dixon-Coles leans towards {label[ld]}")
+        return head + f"; {e}, while {d}."
+    who = ("Our model (the average of our Elo and Dixon-Coles models)"
+           if "elo_dc_avg" in (version or "") else "Our model")
+    head = f"{who} has {three(pm)}"
+    if ps is None:
+        return head + "."
+    lean = _lean(pm, ps)
+    if lean is None:
+        return head + ", in line with the market."
+    return (head + f", so it leans more towards {label[lean]} than the market does "
+            f"({_pct0(pm[lean])} against {_pct0(ps[lean])}).")
+
+
+def _team_form(results: pd.DataFrame, team_id: str, venue: str, season: str) -> str | None:
+    """'W 2-0, D 1-1, L 0-1 (home this season W3 D1 L0)' for one team, or None when it has no
+    past match on record. Latest first; scores are the team's goals first."""
+    r = results[(results["home_id"] == team_id) | (results["away_id"] == team_id)]
+    if r.empty:
+        return None
+    last = r.sort_values("kickoff_utc").tail(5).iloc[::-1]
+    bits = []
+    for x in last.itertuples():
+        if pd.isna(x.home_goals) or pd.isna(x.away_goals):  # kicked off, score not stored yet
+            bits.append("score not in yet")
+            continue
+        gf, ga = ((x.home_goals, x.away_goals) if x.home_id == team_id
+                  else (x.away_goals, x.home_goals))
+        bits.append(f"{'W' if gf > ga else 'D' if gf == ga else 'L'} {gf:.0f}-{ga:.0f}")
+    text = ", ".join(bits)
+    side = "home_id" if venue == "home" else "away_id"
+    s = results[(results[side] == team_id) & (results["season"] == season)
+                & results["home_goals"].notna() & results["away_goals"].notna()]
+    if s.empty:
+        return f"{text} (no {venue} result this season yet)"
+    gf = s["home_goals"] if venue == "home" else s["away_goals"]
+    ga = s["away_goals"] if venue == "home" else s["home_goals"]
+    rec = f"W{int((gf > ga).sum())} D{int((gf == ga).sum())} L{int((gf < ga).sum())}"
+    return f"{text} ({venue} this season {rec})"
+
+
+def _form_sentence(results: pd.DataFrame, match, names: dict[str, str]) -> str:
+    none = "Recent results are not available for either team."
+    if results.empty:
+        return none
+    season = str(match["season"])
+    h = _team_form(results, match["home_id"], "home", season)
+    a = _team_form(results, match["away_id"], "away", season)
+    if h is None and a is None:
+        return none
+    na = "no recent results available"
+    return f"Last five, latest first: {names['H']} {h or na}; {names['A']} {a or na}."
+
+
+def _news_phrase(team: str, rows: list[dict]) -> str:
+    n = len(rows)
+    if not n:
+        return f"{team} have no one listed"
+    text = f"{team} have {n} player{'s' if n > 1 else ''} out or doubtful"
+    key = [r for r in rows if r["importance"] == "key"]
+    if not key:
+        return text + ", none of them a key player"
+    named = ", ".join(f"{r['player']} ({r['status']})" for r in key[:MAX_KEY_NAMED])
+    more = f" and {len(key) - MAX_KEY_NAMED} more" if len(key) > MAX_KEY_NAMED else ""
+    return text + f", including key player{'s' if len(key) > 1 else ''} {named}{more}"
+
+
+def _news_sentence(board: Board, match, names: dict[str, str],
+                   credits: dict[str, tuple[str, str]]) -> Sentence:
+    cutoff = min(pd.Timestamp(board.now), pd.Timestamp(match["kickoff_utc"]))
+    h = injuries_as_of(board.injuries, match["home_id"], cutoff, credits)
+    a = injuries_as_of(board.injuries, match["away_id"], cutoff, credits)
+    if not h and not a:
+        return Sentence("Team news: neither team has a player listed as out or doubtful.")
+    src = list(dict.fromkeys(c for r in (*h, *a) for c in r["credits"]))
+    text = f"Team news: {_news_phrase(names['H'], h)}; {_news_phrase(names['A'], a)}."
+    return Sentence(text, src)
+
+
+def _when(ts, now) -> str:
+    ts, now = pd.Timestamp(ts), pd.Timestamp(now)
+    days = (now.normalize() - ts.normalize()).days
+    if days <= 0:
+        return "earlier today"
+    if days == 1:
+        return "yesterday"
+    if days < 7:
+        return f"{ts:%A}"
+    return f"{ts.day} {ts:%b}"
+
+
+def _movement_sentence(board: Board, match_id: int, fav: str, names: dict[str, str],
+                       source: str | None, fmt_odds: Callable[[float], str]) -> str | None:
+    if not source or ":" not in source or board.snapshots.empty:
+        return None
+    src, book = source.split(":", 1)
+    side = SIDES[OUTCOMES.index(fav)]
+    s = board.snapshots
+    s = s[(s["match_id"] == match_id) & (s["source"] == src) & (s["bookmaker"] == book)]
+    s = s.dropna(subset=[side]).sort_values("taken_at")
+    label = SHARP_NAMES.get(source, book_name(book))
+    if s.empty:
+        return None
+    if len(s) == 1:
+        return f"No line movement yet: we have one {label} price so far."
+    first, last = s.iloc[0], s.iloc[-1]
+    a, b = fmt_odds(float(first[side])), fmt_odds(float(last[side]))
+    when = _when(first["taken_at"], board.now)
+    where = f"{names[fav]}'s {label} price"
+    if a == b:
+        return f"{where} has not moved from {a} since {when}."
+    verb = "shortened" if last[side] < first[side] else "drifted"
+    return f"{where} has {verb} from {a} to {b} since {when}."
+
+
+def why_this_price(board: Board, match, credits: dict[str, tuple[str, str]],
+                   fmt_odds: Callable[[float], str] = _decimal) -> list[Sentence]:
+    """3-5 plain sentences on a match's price from stored numbers only: the market's view, our
+    model's view, form, team news and line movement. Empty if the match is not priced."""
+    mid = int(match["id"])
+    if board.latest.empty or mid not in board.latest.index:
+        return []
+    pred = board.latest.loc[mid]
+    names = {"H": str(match["home"]), "A": str(match["away"])}
+    ps, pm = _probs(pred, "p_sharp"), _probs(pred, "p_model")
+    source = pred.get("sharp_source")
+    source = None if source is None or pd.isna(source) else str(source)
+    out = []
+    if ps is not None:
+        out.append(Sentence(_market_sentence(ps, names, source)))
+    else:
+        out.append(Sentence("The market's view is not available for this match."))
+    if pm is not None:
+        out.append(Sentence(_model_sentence(pm, ps, names, str(pred.get("model_version")),
+                                            _probs(pred, "p_elo"), _probs(pred, "p_dc"))))
+    out.append(Sentence(_form_sentence(board.results, match, names)))
+    out.append(_news_sentence(board, match, names, credits))
+    fav = _favorite(ps or pm or fair_probs(pred))
+    mv = _movement_sentence(board, mid, fav, names, source, fmt_odds)
+    if mv:
+        out.append(Sentence(mv))
+    return out
 
 
 # --- value bets ------------------------------------------------------------------------------

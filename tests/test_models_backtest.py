@@ -245,3 +245,20 @@ def test_closing_benchmark_priority_and_filters(tmp_path):
     assert dict(bench["bench_source"]) == {1: "pinnacle", 2: "market_avg", 3: "market_avg"}
     assert bench[["bench_h", "bench_d", "bench_a"]].sum(axis=1).to_numpy() == pytest.approx(1.0)
     assert bench.loc[1, "bench_h"] == pytest.approx((1 / 2.05) / (1 / 2.05 + 1 / 3.6 + 1 / 3.9))
+
+
+def test_live_component_probabilities_are_the_parts_of_the_average(matches, cutoff):
+    """features.live keeps Elo's and Dixon-Coles' own 1X2 (stored for display only); their
+    mean is exactly p_model, and both are fit only on matches before the cutoff."""
+    from oddsmaker.features import live
+
+    fx = pd.DataFrame({"match_id": [99], "home_id": [TEAMS[0]], "away_id": [TEAMS[3]],
+                       "kickoff_utc": [cutoff + pd.Timedelta(days=1)]})
+    out = live.model_probabilities(matches, fx, cutoff, "elo_dc_avg")
+    parts = out.parts[99]
+    assert set(parts) == {"elo", "dc_goals"}
+    assert np.mean([parts["elo"], parts["dc_goals"]], axis=0) == pytest.approx(out.probs[99])
+    assert parts["elo"] != pytest.approx(parts["dc_goals"])
+    later = live.model_probabilities(_scramble_future(matches, cutoff), fx, cutoff, "elo_dc_avg")
+    assert later.parts[99] == out.parts[99]  # results after the cutoff change nothing
+    assert set(live.model_probabilities(matches, fx, cutoff, "elo").parts[99]) == {"elo"}

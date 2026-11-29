@@ -278,6 +278,11 @@ Deferred items. Check this file at the start of every phase.
   outputs, nothing kept by default, abuse/reliability logs up to 30 days, ZDR available, and no free-plan
   difference found. Owner actions still open: turn on ZDR in the Groq Console if eligible, and decide whether
   sending the Sports Mole team-news section to Groq fits Sports Mole's personal-use terms.
+- [x] **Component model columns (user-approved 2026-11-28):** nullable `predictions.p_elo_h/d/a`,
+  `p_dc_h/d/a`, written by `price_upcoming` for the site's "Why this price"; display only (p_model,
+  p_final, picks and the skip rule unchanged; w = 0, freeze applies). Added on Supabase the same day
+  (one transaction, lock_timeout 5 s, 314 rows kept, all NULL); `site_reader` can select them. Older
+  predictions keep only p_model; a match gets the values on its next new prediction.
 - [ ] FPL and Kalshi terms were never read (only robots/rate limits). Read them before any public display.
 - [ ] Not done in Phase 8 (still open above): Understat/xG model, ESPN injuries schema, quote-verification
   re-check, dependency pinning, 404 caching, optional CI workflow.

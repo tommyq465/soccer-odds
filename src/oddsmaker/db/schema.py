@@ -23,6 +23,8 @@ ADDED_COLUMNS = (
     ("picks", "p_sharp"),
     ("injuries", "expected_return"),  # Phase 5 (user-approved 2026-11-19)
     ("injuries", "source"),
+    # Component model probabilities, display only (user-approved 2026-11-28)
+    *(("predictions", f"p_{m}_{o}") for m in ("elo", "dc") for o in "hda"),
 )
 
 

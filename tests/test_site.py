@@ -260,3 +260,145 @@ def test_every_page_renders_with_footer(tmp_path, monkeypatch):
         assert "For information only, not betting advice" in footer
         assert ('Football data provided by the <a href="https://www.football-data.org/"'
                 in footer and "Football-Data.org API</a>" in footer)
+
+
+# --- "Why this price" (fixed template, stored numbers only) -----------------------------------
+
+def _card(b, mid) -> pd.Series:
+    m = b.matches.set_index("id").loc[mid].copy()
+    m["id"] = mid
+    return m
+
+
+def _past(home, away, days_ago, hg, ag, season="2627", status="finished"):
+    return Match(league="EPL", season=season, kickoff_utc=NOW - timedelta(days=days_ago),
+                 home_id=home, away_id=away, home_goals=hg, away_goals=ag, status=status)
+
+
+def test_why_this_price_normal_match(engine):
+    ids = build(engine, NOW)
+    with session_scope(engine) as s:
+        s.add_all([Team(id=t, name=t.title(), league="EPL") for t in ("spurs", "wolves")])
+        s.flush()
+        s.add_all([
+            _past("arsenal", "spurs", 7, 2, 0), _past("wolves", "arsenal", 14, 1, 1),
+            _past("arsenal", "wolves", 21, 3, 1),
+            _past("everton", "arsenal", 400 - 1, 1, 0, season="2526"),  # in range, last season
+            _past("chelsea", "spurs", 8, 0, 1), _past("wolves", "chelsea", 15, 1, 2),
+            # an earlier Pinnacle price: the favorite's line shortened since
+            _snap(ids["m1"], "pinnacle", NOW - timedelta(hours=6), 2.40, 3.40, 3.20),
+            Prediction(match_id=ids["m1"], created_at=NOW - timedelta(minutes=10),
+                       model_version="blend-v1:elo_dc_avg(dc-goals-v1+elo-v1):w=0",
+                       p_model_h=0.36, p_model_d=0.30, p_model_a=0.34, p_sharp_h=0.42,
+                       p_sharp_d=0.28, p_sharp_a=0.30, p_final_h=0.42, p_final_d=0.28,
+                       p_final_a=0.30, sharp_source="odds_api:pinnacle",
+                       sharp_taken_at=NOW - timedelta(minutes=30))])
+    b = webdata.load_board(engine, NOW)
+    out = webdata.why_this_price(b, _card(b, ids["m1"]), CREDITS)
+    texts = [x.text for x in out]
+    assert 3 <= len(out) <= 5
+    assert texts[0] == ("The market makes Arsenal 42% favorites, with Chelsea at 30% and the "
+                        "draw at 28% (Pinnacle's price with the bookmaker margin removed).")
+    assert texts[1] == ("Our model (the average of our Elo and Dixon-Coles models) has Arsenal "
+                        "at 36%, Chelsea at 34% and the draw at 30%, so it leans more towards "
+                        "Chelsea than the market does (34% against 30%).")
+    # team's goals first, latest first; home/away record counts this season only
+    # (Fulham 0-2 Arsenal, 3 days ago, is the fixture's; the Everton match is the 6th, dropped)
+    assert texts[2] == ("Last five, latest first: Arsenal W 2-0, W 2-0, D 1-1, W 3-1, L 0-1 "
+                        "(home this season W2 D0 L0); Chelsea L 0-1, W 2-1 "
+                        "(away this season W1 D0 L0).")
+    assert texts[3] == ("Team news: Arsenal have 2 players out or doubtful, including key "
+                        "player Bukayo Saka (out); Chelsea have 1 player out or doubtful, none "
+                        "of them a key player.")
+    assert out[3].credits == [CREDITS["fpl"], ("Sports Mole", PREVIEW)]
+    assert texts[4] == ("Arsenal's Pinnacle price has shortened from 2.40 to 2.30 since "
+                        "earlier today.")
+    # the page's odds format is used for prices
+    am = webdata.why_this_price(b, _card(b, ids["m1"]), CREDITS,
+                                lambda x: f"+{(x - 1) * 100:.0f}")
+    assert am[-1].text.endswith("from +140 to +130 since earlier today.")
+
+
+def test_why_this_price_match_without_injuries(board):
+    b, ids = board
+    out = webdata.why_this_price(b, _card(b, ids["m2"]), CREDITS)
+    news = next(x for x in out if x.text.startswith("Team news"))
+    assert news.text == "Team news: neither team has a player listed as out or doubtful."
+    assert news.credits == []
+    # one Pinnacle price only: says so instead of inventing a movement
+    assert out[-1].text == "No line movement yet: we have one Pinnacle price so far."
+    assert out[0].text.startswith("The market makes Everton 48% favorites")
+    assert "Our model has Everton at 40%" in out[1].text  # version without elo_dc_avg
+
+
+def test_why_this_price_with_missing_results(engine):
+    ids = build(engine, NOW)
+    b = webdata.load_board(engine, NOW)
+    # Everton: no past match at all; Fulham: one finished match, last season
+    form = webdata.why_this_price(b, _card(b, ids["m2"]), CREDITS)[2].text
+    assert form == ("Last five, latest first: Everton no recent results available; Fulham "
+                    "L 0-2 (no away result this season yet).")
+    # a kicked-off match without a score is reported, not skipped silently
+    with session_scope(engine) as s:
+        s.add(_past("fulham", "everton", 1, None, None, season="2627", status="scheduled"))
+    b = webdata.load_board(engine, NOW)
+    form = webdata.why_this_price(b, _card(b, ids["m2"]), CREDITS)[2].text
+    assert form == ("Last five, latest first: Everton score not in yet (no home result this "
+                    "season yet); Fulham score not in yet, L 0-2 (no away result this season "
+                    "yet).")
+
+
+def test_why_this_price_without_any_results_or_prediction(engine):
+    ids = build(engine, NOW)
+    b = webdata.load_board(engine, NOW)
+    b.results = b.results.iloc[0:0]
+    out = webdata.why_this_price(b, _card(b, ids["m1"]), CREDITS)
+    assert out[2].text == "Recent results are not available for either team."
+    b.latest = b.latest.drop(index=ids["m1"])
+    assert webdata.why_this_price(b, _card(b, ids["m1"]), CREDITS) == []
+
+
+def _component_pred(mid, elo, dc, created=NOW - timedelta(minutes=5)):
+    return Prediction(match_id=mid, created_at=created,
+                      model_version="blend-v1:elo_dc_avg(dc-goals-v1+elo-v1):w=0",
+                      p_model_h=(elo[0] + dc[0]) / 2, p_model_d=(elo[1] + dc[1]) / 2,
+                      p_model_a=(elo[2] + dc[2]) / 2, p_sharp_h=0.42, p_sharp_d=0.28,
+                      p_sharp_a=0.30, p_final_h=0.42, p_final_d=0.28, p_final_a=0.30,
+                      sharp_source="odds_api:pinnacle", sharp_taken_at=NOW - timedelta(minutes=30),
+                      p_elo_h=elo[0], p_elo_d=elo[1], p_elo_a=elo[2], p_dc_h=dc[0],
+                      p_dc_d=dc[1], p_dc_a=dc[2])
+
+
+@pytest.mark.parametrize(("elo", "dc", "tail"), [
+    ((0.43, 0.28, 0.29), (0.41, 0.29, 0.30), ", both in line with the market."),
+    ((0.36, 0.28, 0.36), (0.37, 0.27, 0.36),
+     ", both leaning more towards Chelsea than the market does."),
+    ((0.43, 0.28, 0.29), (0.36, 0.34, 0.30),
+     "; Elo agrees with the market, while Dixon-Coles leans towards the draw."),
+])
+def test_why_this_price_names_elo_and_dixon_coles_when_stored(engine, elo, dc, tail):
+    ids = build(engine, NOW)
+    with session_scope(engine) as s:
+        s.add(_component_pred(ids["m1"], elo, dc))
+    b = webdata.load_board(engine, NOW)
+    text = webdata.why_this_price(b, _card(b, ids["m1"]), CREDITS)[1].text
+    pct = [f"{x * 100:.0f}%" for x in (*elo, *dc)]
+    assert text == (f"Our Elo model has Arsenal at {pct[0]}, Chelsea at {pct[2]} and the draw "
+                    f"at {pct[1]}; our Dixon-Coles model has Arsenal at {pct[3]}, Chelsea at "
+                    f"{pct[5]} and the draw at {pct[4]}" + tail)
+
+
+def test_board_reads_a_database_without_the_component_columns(engine):
+    """The read-only site cannot add columns: before the 2026-11-28 migration it still loads,
+    and the model sentence falls back to the combined model."""
+    from sqlalchemy import text
+
+    ids = build(engine, NOW)
+    with engine.begin() as conn:
+        for m in ("elo", "dc"):
+            for o in "hda":
+                conn.execute(text(f"ALTER TABLE predictions DROP COLUMN p_{m}_{o}"))
+    b = webdata.load_board(engine, NOW)
+    assert "p_elo_h" not in b.predictions.columns
+    assert webdata.why_this_price(b, _card(b, ids["m1"]), CREDITS)[1].text.startswith(
+        "Our model has Arsenal at 40%")

@@ -141,7 +141,9 @@ def test_spread_columns_are_added_to_an_old_table(tmp_path):
                                         "predictions.sharp_source",
                                         "predictions.sharp_taken_at",
                                         "picks.sharp_source", "picks.sharp_taken_at",
-                                        "picks.p_sharp"]
+                                        "picks.p_sharp",
+                                        *(f"predictions.p_{m}_{o}" for m in ("elo", "dc")
+                                          for o in "hda")]
     assert add_missing_columns(eng) == []
     cols = {c["name"] for c in inspect(eng).get_columns("odds_snapshots")}
     assert {"spread_home", "spread_draw", "spread_away"} <= cols
@@ -538,3 +540,20 @@ def test_fpl_ingest_is_a_change_log(engine, monkeypatch):
         rows = s.scalars(select(Injury).order_by(Injury.id)).all()
         assert [(r.status, r.match_id, r.applied, r.source) for r in rows] == [
             ("out", 1, True, "fpl"), ("available", 1, True, "fpl")]
+
+
+def test_component_columns_are_added_nullable_and_keep_existing_rows(tmp_path):
+    """The 2026-11-28 migration: an old predictions table keeps its rows, which read NULL."""
+    from sqlalchemy import inspect, text
+    eng = get_engine(f"sqlite:///{(tmp_path / 'old.db').as_posix()}")
+    with eng.begin() as conn:
+        conn.execute(text("CREATE TABLE predictions (id INTEGER PRIMARY KEY, p_model_h FLOAT, "
+                          "sharp_source VARCHAR(32), sharp_taken_at DATETIME)"))
+        conn.execute(text("INSERT INTO predictions (id, p_model_h) VALUES (1, 0.4)"))
+    added = add_missing_columns(eng)
+    assert added == [f"predictions.p_{m}_{o}" for m in ("elo", "dc") for o in "hda"]
+    cols = {c["name"]: c for c in inspect(eng).get_columns("predictions")}
+    assert all(cols[f"p_{m}_{o}"]["nullable"] for m in ("elo", "dc") for o in "hda")
+    with eng.connect() as conn:
+        assert conn.execute(text("SELECT p_model_h, p_elo_h, p_dc_a FROM predictions")).one() \
+            == (0.4, None, None)

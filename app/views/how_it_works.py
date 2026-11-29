@@ -8,9 +8,9 @@ min_ev = webui.min_ev()
 
 st.title("How it works")
 st.markdown(f"""
-This site prices the three-way result (home win, draw, away win) of every upcoming Premier
-League, La Liga, Bundesliga, Serie A and Ligue 1 match, and compares our prices with the
-sportsbooks that are legal in Indiana. It updates itself several times a day.
+We price the home win, draw and away win of every upcoming Premier League, La Liga,
+Bundesliga, Serie A and Ligue 1 match, several times a day, and compare our prices with the
+sportsbooks that are legal in Indiana.
 
 ### Fair odds
 Odds are a price for a probability. If an outcome has a 50% chance, the fair price is even
@@ -35,6 +35,10 @@ edge of 0.40 × 2.70 − 1 = +8%. We call it a **value bet** only when the edge 
 (prices move, and a stale comparison creates fake edges). The suggested stake is a quarter of
 the Kelly stake, capped at 2% of bankroll: Kelly is the bet size that grows a bankroll fastest
 if the probabilities are right, and a quarter of it leaves a wide margin for when they are not.
+
+On a match card, a **≥ {min_ev:.0%}** tag marks an edge at or above that minimum even when the
+sharp price is too old to call it a value bet, and **held** marks a value bet on news hold (see
+the team-news agent below).
 
 ### Closing-line value (CLV)
 The last price before kickoff, the **closing line**, is the market's best estimate, because it

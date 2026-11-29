@@ -7,17 +7,20 @@ calls. Database reads are cached for 5 minutes (`webui.CACHE_TTL`).
 | Page | Shows |
 |---|---|
 | Value bets | current, unheld value bets: match, pick, fair odds, best Indiana price and book, edge, quarter-Kelly stake, age of the deciding sharp price |
-| Matches | league tabs, American/decimal toggle; per match fair odds / best price (book) / edge with a white "value" badge (bold black text) at or above MIN_EV and an outlined grey "held" badge; a "Why this price" paragraph (fixed template, `webdata.why_this_price`); details: every book's price, line movement, injuries as of kickoff (shown records only, credited), news holds, review-agent sentence |
+| Matches | league tabs; per match a bordered card with a compact table (outcome / fair odds / best price / book / edge, a white "value bet" or "≥ MIN_EV" badge and an outlined grey "held" badge in the edge cell; the sharp source and age in a hover tooltip, or under the header when older than 2 h); Details expander: "Why this price" as labeled lines (Market, Models, Form, Team news, Line movement; fixed template, `webdata.why_this_price`), every book's price, line movement, injuries as of kickoff (shown records only, credited), news holds, review-agent sentence |
 | Track record | picks made since the 2026-11-16 freeze (each match + outcome once): ROI flat and quarter-Kelly, average CLV with coverage, beat-the-close rate, calibration of picks and of all fair odds |
 | How it works | fair odds, Shin devig, edge, CLV, why w = 0, the three AI agents |
 
-Footer on every page: 21+, 1-800-GAMBLER, "For information only, not betting advice.", and
-"Football data provided by the Football-Data.org API." (football-data.org terms).
+Sidebar on every page: site name, page links, one American/decimal toggle shared by all pages
+(`webui.fmt()`), and a "Prices updated" line (newest prediction or snapshot). One-line footer on
+every page: 21+, 1-800-GAMBLER, "For information only, not betting advice", and "Football data
+provided by the Football-Data.org API." (football-data.org terms). Each page has at most one
+sentence of intro; longer explanations are tooltips or on How it works.
 
 Files: `app/webdata.py` (all queries, no Streamlit, tested in `tests/test_site.py`),
 `app/webui.py` (engine, caching, formatting, footer), `app/views/*.py` (pages),
 `app/requirements.txt` (slim dependency list Streamlit Cloud installs),
-`.streamlit/config.toml` (hides error details from visitors), `app/check_readonly.py`.
+`.streamlit/config.toml` (hides error details and the developer menu from visitors), `app/check_readonly.py`.
 
 ## 1. Create the read-only database role (you, once)
 

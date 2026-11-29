@@ -24,7 +24,7 @@ import webui  # noqa: E402
 st.set_page_config(page_title="Soccer Fair Odds", page_icon=":material/sports_soccer:",
                    layout="wide")
 
-page = st.navigation([
+pages = [
     st.Page(APP_DIR / "views" / "value_bets.py", title="Value bets", icon=":material/paid:",
             default=True),
     st.Page(APP_DIR / "views" / "matches.py", title="Matches", icon=":material/sports_soccer:"),
@@ -32,6 +32,10 @@ page = st.navigation([
             icon=":material/monitoring:"),
     st.Page(APP_DIR / "views" / "how_it_works.py", title="How it works",
             icon=":material/help:"),
-])
+]
+# Our own sidebar (site name, links, one odds toggle, "updated" line) replaces the built-in menu
+page = st.navigation(pages, position="hidden")
+webui.styles()
+webui.sidebar(pages)
 page.run()
 webui.footer()

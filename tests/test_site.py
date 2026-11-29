@@ -297,38 +297,36 @@ def test_why_this_price_normal_match(engine):
     out = webdata.why_this_price(b, _card(b, ids["m1"]), CREDITS)
     texts = [x.text for x in out]
     assert 3 <= len(out) <= 5
-    assert texts[0] == ("The market makes Arsenal 42% favorites, with Chelsea at 30% and the "
-                        "draw at 28% (Pinnacle's price with the bookmaker margin removed).")
-    assert texts[1] == ("Our model (the average of our Elo and Dixon-Coles models) has Arsenal "
-                        "at 36%, Chelsea at 34% and the draw at 30%, so it leans more towards "
-                        "Chelsea than the market does (34% against 30%).")
+    assert [x.label for x in out] == ["Market", "Models", "Form", "Team news", "Line movement"]
+    assert texts[0] == "Arsenal 42%, Chelsea 30%, draw 28% (Pinnacle, margin removed)"
+    # same outcome order as the Market line
+    assert texts[1] == ("Arsenal 36%, Chelsea 34%, draw 30% (average of Elo and Dixon-Coles); "
+                        "leans towards Chelsea (34% against the market's 30%)")
     # team's goals first, latest first; home/away record counts this season only
     # (Fulham 0-2 Arsenal, 3 days ago, is the fixture's; the Everton match is the 6th, dropped)
-    assert texts[2] == ("Last five, latest first: Arsenal W 2-0, W 2-0, D 1-1, W 3-1, L 0-1 "
-                        "(home this season W2 D0 L0); Chelsea L 0-1, W 2-1 "
-                        "(away this season W1 D0 L0).")
-    assert texts[3] == ("Team news: Arsenal have 2 players out or doubtful, including key "
-                        "player Bukayo Saka (out); Chelsea have 1 player out or doubtful, none "
-                        "of them a key player.")
+    assert texts[2] == ("Arsenal W 2-0, W 2-0, D 1-1, W 3-1, L 0-1 (home this season W2 D0 L0)"
+                        " · Chelsea L 0-1, W 2-1 (away this season W1 D0 L0)")
+    assert texts[3] == ("Arsenal 2 out or doubtful (key: Bukayo Saka out) · Chelsea 1 out or "
+                        "doubtful, none of them key")
     assert out[3].credits == [CREDITS["fpl"], ("Sports Mole", PREVIEW)]
-    assert texts[4] == ("Arsenal's Pinnacle price has shortened from 2.40 to 2.30 since "
-                        "earlier today.")
+    assert texts[4] == "Arsenal's Pinnacle price shortened from 2.40 to 2.30 since earlier today"
     # the page's odds format is used for prices
     am = webdata.why_this_price(b, _card(b, ids["m1"]), CREDITS,
                                 lambda x: f"+{(x - 1) * 100:.0f}")
-    assert am[-1].text.endswith("from +140 to +130 since earlier today.")
+    assert am[-1].text.endswith("from +140 to +130 since earlier today")
 
 
 def test_why_this_price_match_without_injuries(board):
     b, ids = board
     out = webdata.why_this_price(b, _card(b, ids["m2"]), CREDITS)
-    news = next(x for x in out if x.text.startswith("Team news"))
-    assert news.text == "Team news: neither team has a player listed as out or doubtful."
+    news = next(x for x in out if x.label == "Team news")
+    assert news.text == "Neither team has a player listed out or doubtful"
     assert news.credits == []
     # one Pinnacle price only: says so instead of inventing a movement
-    assert out[-1].text == "No line movement yet: we have one Pinnacle price so far."
-    assert out[0].text.startswith("The market makes Everton 48% favorites")
-    assert "Our model has Everton at 40%" in out[1].text  # version without elo_dc_avg
+    assert out[-1].text == "None yet: one Pinnacle price so far"
+    assert out[0].text.startswith("Everton 48%")
+    assert out[1].text.startswith("Everton 40%")
+    assert "average of Elo" not in out[1].text  # version without elo_dc_avg
 
 
 def test_why_this_price_with_missing_results(engine):
@@ -336,16 +334,15 @@ def test_why_this_price_with_missing_results(engine):
     b = webdata.load_board(engine, NOW)
     # Everton: no past match at all; Fulham: one finished match, last season
     form = webdata.why_this_price(b, _card(b, ids["m2"]), CREDITS)[2].text
-    assert form == ("Last five, latest first: Everton no recent results available; Fulham "
-                    "L 0-2 (no away result this season yet).")
+    assert form == ("Everton no recent results available · Fulham L 0-2 (no away result this "
+                    "season yet)")
     # a kicked-off match without a score is reported, not skipped silently
     with session_scope(engine) as s:
         s.add(_past("fulham", "everton", 1, None, None, season="2627", status="scheduled"))
     b = webdata.load_board(engine, NOW)
     form = webdata.why_this_price(b, _card(b, ids["m2"]), CREDITS)[2].text
-    assert form == ("Last five, latest first: Everton score not in yet (no home result this "
-                    "season yet); Fulham score not in yet, L 0-2 (no away result this season "
-                    "yet).")
+    assert form == ("Everton score not in yet (no home result this season yet) · Fulham score "
+                    "not in yet, L 0-2 (no away result this season yet)")
 
 
 def test_why_this_price_without_any_results_or_prediction(engine):
@@ -353,7 +350,7 @@ def test_why_this_price_without_any_results_or_prediction(engine):
     b = webdata.load_board(engine, NOW)
     b.results = b.results.iloc[0:0]
     out = webdata.why_this_price(b, _card(b, ids["m1"]), CREDITS)
-    assert out[2].text == "Recent results are not available for either team."
+    assert out[2].text == "Not available for either team"
     b.latest = b.latest.drop(index=ids["m1"])
     assert webdata.why_this_price(b, _card(b, ids["m1"]), CREDITS) == []
 
@@ -370,11 +367,11 @@ def _component_pred(mid, elo, dc, created=NOW - timedelta(minutes=5)):
 
 
 @pytest.mark.parametrize(("elo", "dc", "tail"), [
-    ((0.43, 0.28, 0.29), (0.41, 0.29, 0.30), ", both in line with the market."),
+    ((0.43, 0.28, 0.29), (0.41, 0.29, 0.30), "; both in line with the market"),
     ((0.36, 0.28, 0.36), (0.37, 0.27, 0.36),
-     ", both leaning more towards Chelsea than the market does."),
+     "; both lean more towards Chelsea than the market"),
     ((0.43, 0.28, 0.29), (0.36, 0.34, 0.30),
-     "; Elo agrees with the market, while Dixon-Coles leans towards the draw."),
+     "; Elo agrees with the market, Dixon-Coles leans towards the draw"),
 ])
 def test_why_this_price_names_elo_and_dixon_coles_when_stored(engine, elo, dc, tail):
     ids = build(engine, NOW)
@@ -383,9 +380,9 @@ def test_why_this_price_names_elo_and_dixon_coles_when_stored(engine, elo, dc, t
     b = webdata.load_board(engine, NOW)
     text = webdata.why_this_price(b, _card(b, ids["m1"]), CREDITS)[1].text
     pct = [f"{x * 100:.0f}%" for x in (*elo, *dc)]
-    assert text == (f"Our Elo model has Arsenal at {pct[0]}, Chelsea at {pct[2]} and the draw "
-                    f"at {pct[1]}; our Dixon-Coles model has Arsenal at {pct[3]}, Chelsea at "
-                    f"{pct[5]} and the draw at {pct[4]}" + tail)
+    # Market order (Arsenal 42%, Chelsea 30%, draw 28%) for both models
+    assert text == (f"Elo: Arsenal {pct[0]}, Chelsea {pct[2]}, draw {pct[1]} · Dixon-Coles: "
+                    f"Arsenal {pct[3]}, Chelsea {pct[5]}, draw {pct[4]}" + tail)
 
 
 def test_board_reads_a_database_without_the_component_columns(engine):
@@ -401,4 +398,28 @@ def test_board_reads_a_database_without_the_component_columns(engine):
     b = webdata.load_board(engine, NOW)
     assert "p_elo_h" not in b.predictions.columns
     assert webdata.why_this_price(b, _card(b, ids["m1"]), CREDITS)[1].text.startswith(
-        "Our model has Arsenal at 40%")
+        "Arsenal 40%")
+
+
+# --- page formatting --------------------------------------------------------------------------
+
+def test_pct_shows_an_exact_zero_without_a_sign():
+    import webui
+
+    assert webui.pct(0.0) == "0.0%" and webui.pct(-0.0004) == "0.0%"
+    assert webui.pct(0.041) == "+4.1%" and webui.pct(-0.086) == "-8.6%"
+    assert webui.pct(None) == "–"
+
+
+def test_md_escapes_markdown_characters():
+    import webui
+
+    assert webui.md(r"a\b*c_") == r"a\\b\*c\_"
+
+
+def test_last_update_is_the_newest_prediction_or_snapshot(board):
+    b, _ = board
+    want = max(b.latest["created_at"].max(), b.snapshots["taken_at"].max())
+    assert webdata.last_update(b) == want
+    b.latest, b.snapshots = b.latest.iloc[0:0], b.snapshots.iloc[0:0]
+    assert webdata.last_update(b) is None

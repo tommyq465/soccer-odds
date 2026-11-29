@@ -176,6 +176,15 @@ def load_board(engine: Engine, now: datetime | None = None, days: int = HORIZON_
     return Board(now, m, preds, latest, snaps, picks, holds, inj, books, sharp, names, res)
 
 
+def last_update(board: Board):
+    """When our data last changed: the newest prediction or odds snapshot on the board, or
+    None when there is neither."""
+    times = [board.latest["created_at"].max() if not board.latest.empty else None,
+             board.snapshots["taken_at"].max() if not board.snapshots.empty else None]
+    times = [t for t in times if t is not None and not pd.isna(t)]
+    return max(times) if times else None
+
+
 def _attach_picks(picks: pd.DataFrame, preds: pd.DataFrame, holds: pd.DataFrame,
                   expl: pd.DataFrame) -> pd.DataFrame:
     if picks.empty:
@@ -329,6 +338,7 @@ SHARP_NAMES = {"odds_api:pinnacle": "Pinnacle", "kalshi:kalshi": "Kalshi"}
 
 @dataclass
 class Sentence:
+    label: str  # short line label: Market, Models, Form, Team news, Line movement
     text: str  # plain text; the page escapes it
     credits: list[tuple[str, str | None]] = field(default_factory=list)  # (name, url) sources
 
@@ -353,17 +363,22 @@ def _favorite(p: dict[str, float]) -> str:
     return "H" if p["H"] >= p["A"] else "A"
 
 
+def _order(p: dict[str, float]) -> list[str]:
+    """Outcomes from likeliest to least likely (ties: home, draw, away)."""
+    return sorted(OUTCOMES, key=lambda k: -p[k])
+
+
+def _three(p: dict[str, float], order: list[str], names: dict[str, str]) -> str:
+    label = {"H": names["H"], "A": names["A"], "D": "draw"}
+    text = ", ".join(f"{label[k]} {_pct0(p[k])}" for k in order)
+    return text[0].upper() + text[1:]
+
+
 def _market_sentence(p: dict[str, float], names: dict[str, str], source: str | None) -> str:
     src = SHARP_NAMES.get(source or "")
-    tail = (f" ({src}'s price with the bookmaker margin removed)" if src == "Pinnacle"
-            else " (the Kalshi exchange midpoint)" if src == "Kalshi" else "")
-    if p["D"] > max(p["H"], p["A"]):
-        return (f"The market sees a draw as the likeliest result at {_pct0(p['D'])}, with "
-                f"{names['H']} at {_pct0(p['H'])} and {names['A']} at {_pct0(p['A'])}{tail}.")
-    f = _favorite(p)
-    o = "A" if f == "H" else "H"
-    return (f"The market makes {names[f]} {_pct0(p[f])} favorites, with {names[o]} at "
-            f"{_pct0(p[o])} and the draw at {_pct0(p['D'])}{tail}.")
+    tail = (" (Pinnacle, margin removed)" if src == "Pinnacle"
+            else " (Kalshi midpoint)" if src == "Kalshi" else "")
+    return _three(p, _order(p), names) + tail
 
 
 def _lean(pm: dict[str, float], ps: dict[str, float]) -> str | None:
@@ -378,37 +393,34 @@ def _lean(pm: dict[str, float], ps: dict[str, float]) -> str | None:
 def _model_sentence(pm: dict[str, float], ps: dict[str, float] | None, names: dict[str, str],
                     version: str, elo: dict[str, float] | None = None,
                     dc: dict[str, float] | None = None) -> str:
-    f = _favorite(ps or pm)
-    o = "A" if f == "H" else "H"
+    order = _order(ps or pm)  # same order as the Market line, so the two read side by side
     label = {"H": names["H"], "A": names["A"], "D": "the draw"}
 
     def three(p):
-        return (f"{names[f]} at {_pct0(p[f])}, {names[o]} at {_pct0(p[o])} and the draw at "
-                f"{_pct0(p['D'])}")
+        return _three(p, order, names)
 
     if elo is not None and dc is not None:  # component models stored (predictions since 11-28)
-        head = f"Our Elo model has {three(elo)}; our Dixon-Coles model has {three(dc)}"
+        head = f"Elo: {three(elo)} · Dixon-Coles: {three(dc)}"
         if ps is None:
-            return head + "."
+            return head
         le, ld = _lean(elo, ps), _lean(dc, ps)
         if le is None and ld is None:
-            return head + ", both in line with the market."
+            return head + "; both in line with the market"
         if le == ld:
-            return head + f", both leaning more towards {label[le]} than the market does."
+            return head + f"; both lean more towards {label[le]} than the market"
         e = "Elo agrees with the market" if le is None else f"Elo leans towards {label[le]}"
         d = ("Dixon-Coles agrees with it" if ld is None
              else f"Dixon-Coles leans towards {label[ld]}")
-        return head + f"; {e}, while {d}."
-    who = ("Our model (the average of our Elo and Dixon-Coles models)"
-           if "elo_dc_avg" in (version or "") else "Our model")
-    head = f"{who} has {three(pm)}"
+        return head + f"; {e}, {d}"
+    head = three(pm) + (" (average of Elo and Dixon-Coles)"
+                        if "elo_dc_avg" in (version or "") else "")
     if ps is None:
-        return head + "."
+        return head
     lean = _lean(pm, ps)
     if lean is None:
-        return head + ", in line with the market."
-    return (head + f", so it leans more towards {label[lean]} than the market does "
-            f"({_pct0(pm[lean])} against {_pct0(ps[lean])}).")
+        return head + "; in line with the market"
+    return head + (f"; leans towards {label[lean]} ({_pct0(pm[lean])} against the market's "
+                   f"{_pct0(ps[lean])})")
 
 
 def _team_form(results: pd.DataFrame, team_id: str, venue: str, season: str) -> str | None:
@@ -439,7 +451,7 @@ def _team_form(results: pd.DataFrame, team_id: str, venue: str, season: str) -> 
 
 
 def _form_sentence(results: pd.DataFrame, match, names: dict[str, str]) -> str:
-    none = "Recent results are not available for either team."
+    none = "Not available for either team"
     if results.empty:
         return none
     season = str(match["season"])
@@ -448,20 +460,20 @@ def _form_sentence(results: pd.DataFrame, match, names: dict[str, str]) -> str:
     if h is None and a is None:
         return none
     na = "no recent results available"
-    return f"Last five, latest first: {names['H']} {h or na}; {names['A']} {a or na}."
+    return f"{names['H']} {h or na} · {names['A']} {a or na}"
 
 
 def _news_phrase(team: str, rows: list[dict]) -> str:
     n = len(rows)
     if not n:
-        return f"{team} have no one listed"
-    text = f"{team} have {n} player{'s' if n > 1 else ''} out or doubtful"
+        return f"{team} none listed"
+    text = f"{team} {n} out or doubtful"
     key = [r for r in rows if r["importance"] == "key"]
     if not key:
-        return text + ", none of them a key player"
-    named = ", ".join(f"{r['player']} ({r['status']})" for r in key[:MAX_KEY_NAMED])
-    more = f" and {len(key) - MAX_KEY_NAMED} more" if len(key) > MAX_KEY_NAMED else ""
-    return text + f", including key player{'s' if len(key) > 1 else ''} {named}{more}"
+        return text + ", none of them key"
+    named = ", ".join(f"{r['player']} {r['status']}" for r in key[:MAX_KEY_NAMED])
+    more = f", {len(key) - MAX_KEY_NAMED} more" if len(key) > MAX_KEY_NAMED else ""
+    return text + f" (key: {named}{more})"
 
 
 def _news_sentence(board: Board, match, names: dict[str, str],
@@ -470,10 +482,10 @@ def _news_sentence(board: Board, match, names: dict[str, str],
     h = injuries_as_of(board.injuries, match["home_id"], cutoff, credits)
     a = injuries_as_of(board.injuries, match["away_id"], cutoff, credits)
     if not h and not a:
-        return Sentence("Team news: neither team has a player listed as out or doubtful.")
+        return Sentence("Team news", "Neither team has a player listed out or doubtful")
     src = list(dict.fromkeys(c for r in (*h, *a) for c in r["credits"]))
-    text = f"Team news: {_news_phrase(names['H'], h)}; {_news_phrase(names['A'], a)}."
-    return Sentence(text, src)
+    text = f"{_news_phrase(names['H'], h)} · {_news_phrase(names['A'], a)}"
+    return Sentence("Team news", text, src)
 
 
 def _when(ts, now) -> str:
@@ -501,21 +513,21 @@ def _movement_sentence(board: Board, match_id: int, fav: str, names: dict[str, s
     if s.empty:
         return None
     if len(s) == 1:
-        return f"No line movement yet: we have one {label} price so far."
+        return f"None yet: one {label} price so far"
     first, last = s.iloc[0], s.iloc[-1]
     a, b = fmt_odds(float(first[side])), fmt_odds(float(last[side]))
     when = _when(first["taken_at"], board.now)
     where = f"{names[fav]}'s {label} price"
     if a == b:
-        return f"{where} has not moved from {a} since {when}."
+        return f"{where} unchanged at {a} since {when}"
     verb = "shortened" if last[side] < first[side] else "drifted"
-    return f"{where} has {verb} from {a} to {b} since {when}."
+    return f"{where} {verb} from {a} to {b} since {when}"
 
 
 def why_this_price(board: Board, match, credits: dict[str, tuple[str, str]],
                    fmt_odds: Callable[[float], str] = _decimal) -> list[Sentence]:
-    """3-5 plain sentences on a match's price from stored numbers only: the market's view, our
-    model's view, form, team news and line movement. Empty if the match is not priced."""
+    """3-5 short labeled lines on a match's price from stored numbers only: the market's view,
+    our models' view, form, team news and line movement. Empty if the match is not priced."""
     mid = int(match["id"])
     if board.latest.empty or mid not in board.latest.index:
         return []
@@ -526,18 +538,18 @@ def why_this_price(board: Board, match, credits: dict[str, tuple[str, str]],
     source = None if source is None or pd.isna(source) else str(source)
     out = []
     if ps is not None:
-        out.append(Sentence(_market_sentence(ps, names, source)))
+        out.append(Sentence("Market", _market_sentence(ps, names, source)))
     else:
-        out.append(Sentence("The market's view is not available for this match."))
+        out.append(Sentence("Market", "Not available for this match"))
     if pm is not None:
-        out.append(Sentence(_model_sentence(pm, ps, names, str(pred.get("model_version")),
+        out.append(Sentence("Models", _model_sentence(pm, ps, names, str(pred.get("model_version")),
                                             _probs(pred, "p_elo"), _probs(pred, "p_dc"))))
-    out.append(Sentence(_form_sentence(board.results, match, names)))
+    out.append(Sentence("Form", _form_sentence(board.results, match, names)))
     out.append(_news_sentence(board, match, names, credits))
     fav = _favorite(ps or pm or fair_probs(pred))
     mv = _movement_sentence(board, mid, fav, names, source, fmt_odds)
     if mv:
-        out.append(Sentence(mv))
+        out.append(Sentence("Line movement", mv))
     return out
 
 

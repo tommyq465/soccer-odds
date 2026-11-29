@@ -1,7 +1,5 @@
 """Matches: one card per upcoming match, by league."""
 
-import html
-
 import altair as alt
 import pandas as pd
 import streamlit as st
@@ -13,13 +11,9 @@ st.title("Matches")
 board = webui.board()
 min_ev = webui.min_ev()
 credits = webui.credits()
-fmt = webui.odds_format_toggle()
-# st.markdown, not st.caption: a caption fades everything in it, including the white badge
-st.markdown(f"Our fair odds | the best price at a legal Indiana sportsbook (book) | edge. "
-            f"{webui.badge(f'≥ {min_ev:.0%}', 'value')} marks an edge at or above our "
-            f"{min_ev:.0%} minimum; it is a value bet only if the sharp price behind it is fresh "
-            "(within 2 hours of the book price). "
-            f"{webui.badge('held', 'held')} marks a bet on news hold.", unsafe_allow_html=True)
+fmt = webui.fmt()
+st.markdown("Our fair odds against the best legal Indiana price for every match in the next "
+            f"{webdata.HORIZON_DAYS} days.")
 
 # Line-movement chart without color: the best price is a thick white line, our fair odds a
 # dashed light-grey line, and each other book a grey shade plus a dash pattern (dash varies
@@ -34,20 +28,33 @@ TRIGGER = {"status_change": "availability changed", "lineup_omission": "left out
 STATUS = {"out": "out", "doubtful": "doubtful"}
 
 
-def card_table(rows: list[webdata.OutcomeRow]) -> str:
-    lines = ["| | Our fair odds | Best price (book) | Edge | |", "|---|---|---|---|---|"]
+STALE_HOURS = 2  # a sharp price older than this is named in the card header
+EDGE_HELP = ("Edge = our fair probability × the book's decimal price − 1. '≥ {m}' marks an "
+             "edge at or above our {m} minimum; it is a 'value bet' only if the sharp price "
+             "behind it was taken within 2 hours of the book's price. 'held' marks a bet on "
+             "news hold.")
+
+
+def card_table(rows: list[webdata.OutcomeRow], fair_help: str) -> str:
+    m = f"{min_ev:.0%}"
+    head = ("<tr><th>Outcome</th>"
+            f'<th title="{webui.esc(fair_help)}">Fair odds</th><th>Best price</th>'
+            f'<th>Book</th><th title="{webui.esc(EDGE_HELP.format(m=m))}">Edge</th></tr>')
+    body = []
     for r in rows:
-        best = (f"{webui.odds(r.best[0], fmt)} ({webdata.book_name(r.best[1])})"
-                if r.best else "no Indiana price yet")
+        price, book = ((webui.odds(r.best[0], fmt), webdata.book_name(r.best[1]))
+                       if r.best else ("–", "no Indiana price yet"))
         tags = []
         if r.value_tag:
-            tags.append(webui.badge("value bet" if r.is_pick else f"≥ {min_ev:.0%}", "value"))
+            tags.append(webui.badge("value bet" if r.is_pick else f"≥ {m}", "value"))
         if r.held:
             tags.append(webui.badge("held", "held"))
-        lines.append(f"| {html.escape(r.label)} | {webui.odds(1 / r.p_fair, fmt)} | "
-                     f"{html.escape(best)} | "
-                     f"{webui.pct(r.edge)} | {' '.join(tags)} |")
-    return "\n".join(lines)
+        edge = webui.pct(r.edge) + ("&nbsp;" + " ".join(tags) if tags else "")
+        body.append(f"<tr><td>{webui.esc(r.label)}</td>"
+                    f'<td class="num">{webui.odds(1 / r.p_fair, fmt)}</td>'
+                    f'<td class="num">{price}</td><td>{webui.esc(book)}</td>'
+                    f'<td class="num">{edge}</td></tr>')
+    return f'<table class="of-odds">{head}{"".join(body)}</table>'
 
 
 def movement_chart(match_id: int, outcome: str) -> None:
@@ -109,6 +116,7 @@ def injury_list(team_id: str, team: str, cutoff) -> None:
 
 def details(m: pd.Series) -> None:
     mid = int(m["id"])
+    why_this_price(m)
     prices = webdata.all_book_prices(board, mid)
     st.markdown("**Every book's latest price**")
     if prices.empty:
@@ -127,16 +135,16 @@ def details(m: pd.Series) -> None:
                     key=f"side_{mid}", label_visibility="collapsed")
     movement_chart(mid, {m["home"]: "H", "Draw": "D", m["away"]: "A"}[side])
 
-    st.markdown("**Injuries and absences considered**")
+    st.markdown("**Injuries and absences considered**", help=(
+        "Only facts that passed our checks are shown: FPL's official feed, ESPN, and Sports "
+        "Mole previews where the quoted evidence names the player. No article text is "
+        "reproduced."))
     cutoff = min(pd.Timestamp(board.now), pd.Timestamp(m["kickoff_utc"]))
     c1, c2 = st.columns(2)
     with c1:
         injury_list(m["home_id"], m["home"], cutoff)
     with c2:
         injury_list(m["away_id"], m["away"], cutoff)
-    st.caption("Only facts that passed our checks are shown: FPL's official feed, ESPN, and "
-               "Sports Mole previews where the quoted evidence names the player. No article "
-               "text is reproduced.")
 
     holds = board.holds[board.holds["match_id"] == mid] if not board.holds.empty else None
     if holds is not None and not holds.empty:
@@ -149,7 +157,9 @@ def details(m: pd.Series) -> None:
                         f"{state}")
 
     picks = board.picks[board.picks["match_id"] == mid] if not board.picks.empty else None
-    st.markdown("**Review agent**")
+    st.markdown("**Review agent**", help=(
+        "Written weekly for the value bets current at that time; every number in it is "
+        "checked against our database."))
     if picks is None or picks.empty:
         st.caption("No value bet on this match, so nothing to explain.")
     else:
@@ -161,35 +171,48 @@ def details(m: pd.Series) -> None:
             st.markdown(f"_{webui.md(e)}_")
 
 
+FORM_HELP = "Last five results, latest first; scores are the team's goals first."
+
+
 def why_this_price(m: pd.Series) -> None:
-    """Fixed-template summary from stored numbers (webdata.why_this_price): no LLM, no API."""
-    sentences = webdata.why_this_price(board, m, credits, lambda x: webui.odds(x, fmt))
-    if not sentences:
+    """Fixed-template labeled lines from stored numbers (webdata.why_this_price): no LLM."""
+    lines = webdata.why_this_price(board, m, credits, lambda x: webui.odds(x, fmt))
+    if not lines:
         return
-    parts = []
-    for s in sentences:
-        text = webui.md(s.text)
+    cells = []
+    for s in lines:
+        text = webui.esc(s.text)
         if s.credits:
-            src = ", ".join(f"[{webui.md(n)}]({u})" if u else webui.md(n) for n, u in s.credits)
-            text = f"{text[:-1]} (source: {src})." if text.endswith(".") else text
-        parts.append(text)
-    st.markdown("**Why this price**  \n" + " ".join(parts))
+            src = ", ".join(webui.link(n, u) for n, u in s.credits)
+            text += f' <span class="of-src">· source: {src}</span>'
+        tip = f' title="{webui.esc(FORM_HELP)}"' if s.label == "Form" else ""
+        cells.append(f'<div class="lbl"{tip}>{webui.esc(s.label)}</div>'
+                     f'<div class="val">{text}</div>')
+    st.markdown("**Why this price**")
+    st.markdown(f'<div class="of-lines">{"".join(cells)}</div>', unsafe_allow_html=True)
 
 
 def card(m: pd.Series) -> None:
     with st.container(border=True):
-        st.markdown(f"#### {m['home']} vs {m['away']}")
         rows = webdata.match_card(board, m, min_ev)
+        head = (f'<div class="of-head"><span class="teams">{webui.esc(m["home"])} vs '
+                f'{webui.esc(m["away"])}</span>'
+                f'<span class="when">{webui.kickoff(m["kickoff_utc"])}</span></div>')
         if not rows:
-            st.caption(f"{webui.kickoff(m['kickoff_utc'])} · not priced yet (no sharp price).")
+            st.markdown(head + '<div class="of-meta">Not priced yet (no sharp price).</div>',
+                        unsafe_allow_html=True)
             return
         pred = board.latest.loc[int(m["id"])]
-        st.caption(f"{webui.kickoff(m['kickoff_utc'])} · fair odds from "
-                   f"{webui.sharp_label(pred['sharp_source'])} as of "
-                   f"{webui.age(pred['sharp_taken_at'], board.now)}")
-        st.markdown(card_table(rows), unsafe_allow_html=True)
-        why_this_price(m)
-        with st.expander("Details: all books, line movement, injuries"):
+        sharp, taken = webui.sharp_label(pred["sharp_source"]), pred["sharp_taken_at"]
+        taken_ago = webui.age(taken, board.now)
+        fair_help = f"Fair odds from {sharp}, margin removed; price taken {taken_ago}."
+        stale = pd.isna(taken) or (
+            pd.Timestamp(board.now) - pd.Timestamp(taken)).total_seconds() > STALE_HOURS * 3600
+        if stale:
+            head += (f'<div class="of-meta">Fair odds from a {sharp} price taken '
+                     f"{taken_ago}</div>")
+        st.markdown(head + card_table(rows, fair_help), unsafe_allow_html=True)
+        with st.expander("Details"):
             details(m)
 
 

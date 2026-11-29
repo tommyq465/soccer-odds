@@ -2,7 +2,8 @@
 [client]
 # Visitors see a generic message, not tracebacks (which could show the database host).
 showErrorDetails = "none"
-toolbarMode = "viewer"
+# "minimal": viewers get no developer menu (only the platform's own items, if any)
+toolbarMode = "minimal"
 
 [browser]
 gatherUsageStats = false

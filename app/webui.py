@@ -95,8 +95,11 @@ def odds(decimal: float | None, fmt: str) -> str:
 
 
 def pct(x: float | None, signed: bool = True) -> str:
+    """'+4.1%' / '-8.6%' (one decimal); an edge that rounds to zero shows as '0.0%'."""
     if x is None or pd.isna(x):
         return "–"
+    if round(x * 100, 1) == 0:
+        return "0.0%"
     return f"{x * 100:+.1f}%" if signed else f"{x * 100:.1f}%"
 
 
@@ -110,8 +113,20 @@ def md(text) -> str:
     return out
 
 
+def esc(text) -> str:
+    """Database text shown literally inside our HTML snippets."""
+    return html.escape("" if text is None else str(text))
+
+
+def link(name: str, url: str | None) -> str:
+    """An escaped HTML source link (plain name when there is no URL)."""
+    if not url:
+        return esc(name)
+    return f'<a href="{esc(url)}" target="_blank" rel="noopener">{esc(name)}</a>'
+
+
 def kickoff(ts) -> str:
-    return f"{pd.Timestamp(ts):%a %d %b, %H:%M} UTC"
+    return f"{pd.Timestamp(ts):%a %d %b · %H:%M} UTC"
 
 
 def age(ts, now: datetime) -> str:
@@ -136,18 +151,87 @@ def league_name(code: str) -> str:
     return lg.name if lg else code
 
 
-def odds_format_toggle(key: str = "odds_fmt") -> str:
-    return st.segmented_control("Odds format", ["American", "Decimal"], default="American",
-                                key=key) or "American"
+# --- page chrome: styles, sidebar, footer ----------------------------------------------------
+
+ODDS_KEY = "odds_fmt"
+FORMATS = ("American", "Decimal")
+
+# Shared styles for our HTML snippets (match cards, labeled lines, metric grid, footer). Same
+# black/grey/white palette as .streamlit/config.toml; small text stays at #BDBDBD or brighter
+# (10.3:1 on #0E0E0E), so nothing important is faded.
+CSS = """
+<style>
+.of-head {display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline;
+  gap:0.1rem 1rem; margin-bottom:0.35rem;}
+.of-head .teams {font-size:1.15rem; font-weight:700; color:#FFFFFF;}
+.of-head .when, .of-meta {color:#BDBDBD; font-size:0.875rem;}
+.of-meta {margin:-0.2rem 0 0.4rem 0;}
+table.of-odds {width:100%; max-width:48rem; border-collapse:collapse; border:none !important;
+  font-size:0.95rem; margin:0 0 0.75rem 0;}
+table.of-odds th, table.of-odds td {border:none !important; background:transparent !important;
+  text-align:left; padding:0.3rem 1rem 0.3rem 0;}
+table.of-odds th {color:#BDBDBD; font-weight:600; font-size:0.8rem;
+  border-bottom:1px solid #404040 !important;}
+table.of-odds td {border-bottom:1px solid #262626 !important; vertical-align:top;}
+table.of-odds tr:last-child td {border-bottom:none !important;}
+table.of-odds .num {font-variant-numeric:tabular-nums; white-space:nowrap;}
+table.of-odds th[title] {text-decoration:underline dotted; cursor:help;}
+.of-lines {display:grid; grid-template-columns:max-content 1fr; gap:0.3rem 1rem;
+  font-size:0.925rem; line-height:1.45; margin-bottom:0.5rem;}
+.of-lines .lbl {color:#BDBDBD; font-weight:600; white-space:nowrap;}
+.of-lines .lbl[title] {text-decoration:underline dotted; cursor:help;}
+.of-src {color:#BDBDBD;}
+.of-src a, .of-foot a {color:#FFFFFF; text-decoration:underline;}
+.of-metrics {display:grid; grid-template-columns:repeat(auto-fit, minmax(9rem, 1fr));
+  gap:0.75rem; margin:0.25rem 0 0.5rem 0;}
+.of-metric {background:#1A1A1A; border:1px solid #404040; border-radius:0.5rem;
+  padding:0.6rem 0.8rem;}
+.of-metric .k {color:#BDBDBD; font-size:0.8rem;}
+.of-metric .k[title] {text-decoration:underline dotted; cursor:help;}
+.of-metric .v {color:#FFFFFF; font-size:1.5rem; font-weight:700;
+  font-variant-numeric:tabular-nums;}
+.of-brand {font-size:1.2rem; font-weight:700; color:#FFFFFF; margin:0 0 0.25rem 0;}
+.of-updated {color:#BDBDBD; font-size:0.8rem;}
+.of-foot {color:#BDBDBD; font-size:0.8rem; line-height:1.6; margin-top:2.5rem;}
+@media (max-width: 640px) {
+  .of-lines {grid-template-columns:1fr; gap:0 0;}
+  .of-lines .val {margin-bottom:0.35rem;}
+  table.of-odds {font-size:0.875rem;}
+  table.of-odds th, table.of-odds td {padding-right:0.5rem;}
+}
+</style>
+"""
+
+
+def styles() -> None:
+    st.html(CSS)
+
+
+def fmt() -> str:
+    """The odds format picked in the sidebar (one setting for every page)."""
+    return st.session_state.get(ODDS_KEY) or "American"
+
+
+def sidebar(pages: list) -> None:
+    """Site name, page links, the odds-format toggle and one 'updated' line."""
+    with st.sidebar:
+        st.html('<div class="of-brand">Soccer Fair Odds</div>')
+        for pg in pages:
+            st.page_link(pg)
+        st.segmented_control("Odds format", FORMATS, default=FORMATS[0], key=ODDS_KEY)
+        b = board()
+        t = webdata.last_update(b)
+        when = (f"{pd.Timestamp(t):%a %d %b, %H:%M} UTC ({age(t, b.now)})"
+                if t is not None else "no data yet")
+        st.html(f'<div class="of-updated">Prices updated {when}</div>')
 
 
 def footer() -> None:
-    st.divider()
-    # Not st.caption (60% opacity): the responsible-gambling line stays at full contrast,
-    # #BDBDBD on #0E0E0E is 10.3:1, and the underlined link is white.
+    # One line (wraps on narrow screens). Not st.caption (60% opacity): the responsible-gambling
+    # text stays at full contrast, #BDBDBD on #0E0E0E is 10.3:1, and the link is white.
     st.markdown(
-        '<div style="color:#BDBDBD;font-size:0.875rem;line-height:1.6">'
-        "21+ · Gambling problem? Call 1-800-GAMBLER · For information only, not betting advice."
-        "<br>Football data provided by the "
-        '<a href="https://www.football-data.org/" style="color:#FFFFFF;text-decoration:underline">'
-        "Football-Data.org API</a>.</div>", unsafe_allow_html=True)
+        '<div class="of-foot">'
+        "21+ · Gambling problem? Call 1-800-GAMBLER · For information only, not betting advice "
+        "· Football data provided by the "
+        '<a href="https://www.football-data.org/">Football-Data.org API</a>.</div>',
+        unsafe_allow_html=True)

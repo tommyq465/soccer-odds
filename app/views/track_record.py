@@ -9,30 +9,35 @@ import webui
 
 st.title("Track record")
 tr = webui.track_record()
-st.write(f"Only picks made after the pricing rules were frozen on "
-         f"{webdata.FREEZE:%d %B %Y} count here. These are real, out-of-sample results; the "
-         "historical backtest is kept separate. Each match and outcome counts once, at the "
-         "first time we flagged it.")
+st.markdown(f"Live picks since the pricing rules were frozen on {webdata.FREEZE:%d %b %Y}; the "
+            "historical backtest is kept separate.", help=(
+                "These are real, out-of-sample results. Each match and outcome counts once, at "
+                "the first time we flagged it."))
 
+
+def metric(label: str, value, help_text: str) -> str:
+    return (f'<div class="of-metric"><div class="k" title="{webui.esc(help_text)}">'
+            f'{webui.esc(label)}</div><div class="v">{webui.esc(value)}</div></div>')
+
+
+clv_help = (f"{tr.clv_n} of {tr.made} picks have a closing line. A pick made at the last pull "
+            "before kickoff has no later price to compare with, so it has no CLV.")
+if tr.beat_close is not None:
+    clv_help += (f" Our price beat the book's own closing price on {tr.beat_close:.0%} of "
+                 f"{tr.beat_close_n} settled picks.")
+st.markdown('<div class="of-metrics">' + "".join([
+    metric("Picks made", tr.made, f"{tr.pending} pending, {tr.voids} void"),
+    metric("Settled (W–L)", f"{tr.wins}–{tr.settled - tr.wins}", "wins–losses"),
+    metric("ROI, flat stakes", webui.pct(tr.flat_roi), f"over {tr.settled} settled picks"),
+    metric("ROI, quarter-Kelly", webui.pct(tr.kelly_roi),
+           f"stake-weighted, over {tr.settled} settled picks"),
+    metric("Average CLV", webui.pct(tr.clv_mean), clv_help),
+]) + "</div>", unsafe_allow_html=True)
 if tr.settled < webdata.SMALL_SAMPLE:
-    st.warning(f"**Small sample: {tr.settled} settled pick(s).** With fewer than "
-               f"{webdata.SMALL_SAMPLE} settled picks, ROI is mostly luck: a few results can "
-               "swing it by tens of percent. Closing-line value (CLV) is the steadier signal.",
-               icon=":material/info:")
-
-c = st.columns(5)
-c[0].metric("Picks made", tr.made, help=f"{tr.pending} pending, {tr.voids} void")
-c[1].metric("Settled", f"{tr.wins}–{tr.settled - tr.wins}", help="wins–losses")
-c[2].metric("ROI, flat stakes", webui.pct(tr.flat_roi), help=f"over {tr.settled} settled picks")
-c[3].metric("ROI, quarter-Kelly", webui.pct(tr.kelly_roi),
-            help=f"stake-weighted, over {tr.settled} settled picks")
-c[4].metric("Average CLV", webui.pct(tr.clv_mean),
-            help=f"{tr.clv_n} of {tr.made} picks have a closing line")
-st.caption(f"Samples: ROI over {tr.settled} settled picks; CLV over {tr.clv_n} of {tr.made} "
-           "picks. A pick made at the last pull before kickoff has no later price to compare "
-           "with, so it has no CLV."
-           + (f" Our price beat the book's own closing price on {tr.beat_close:.0%} of "
-              f"{tr.beat_close_n} settled picks." if tr.beat_close is not None else ""))
+    st.markdown('<div class="of-updated" style="margin-bottom:1rem">'
+                f"Small sample: {tr.settled} settled pick(s). Below {webdata.SMALL_SAMPLE}, "
+                "ROI is mostly luck; CLV is the steadier signal.</div>",
+                unsafe_allow_html=True)
 
 
 def calibration_chart(cal: pd.DataFrame) -> None:
@@ -52,9 +57,9 @@ def calibration_chart(cal: pd.DataFrame) -> None:
     st.altair_chart((diag + pts).properties(height=320), width="stretch")
 
 
-st.subheader("Calibration")
-st.write("If our probabilities are right, things we price at 40% happen about 40% of the time: "
-         "the dots sit on the dashed line. Bigger dots hold more cases.")
+st.subheader("Calibration", help=(
+    "If our probabilities are right, things we price at 40% happen about 40% of the time: the "
+    "dots sit on the dashed line. Bigger dots hold more cases."))
 left, right = st.columns(2)
 with left:
     st.markdown(f"**Value bets** ({tr.settled} settled)")
@@ -68,11 +73,9 @@ with right:
         st.caption("No finished matches with a prediction since the freeze yet.")
     else:
         calibration_chart(tr.fair_calibration)
-        if tr.fair_matches < webdata.SMALL_SAMPLE:
-            st.caption("Still a small sample; expect the dots to scatter.")
 
 st.subheader("Settled picks")
-fmt = webui.odds_format_toggle()
+fmt = webui.fmt()
 s = tr.picks[tr.picks["result"].isin(("win", "loss", "void"))] if not tr.picks.empty \
     else tr.picks
 if s.empty:

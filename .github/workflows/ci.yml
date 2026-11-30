@@ -1,0 +1,31 @@
+# Lint and test on every push and pull request, so a broken or incomplete commit fails a check
+# on GitHub instead of reaching the website. No secrets and no network data sources: the tests
+# build their own SQLite databases.
+name: ci
+
+on:
+  push:
+    branches: [main]  # other branches are tested through their pull request
+  pull_request:
+  workflow_dispatch:
+
+concurrency:  # a newer push to the same branch cancels the older run
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - name: Install test tools
+        run: pip install --quiet --disable-pip-version-check pytest ruff
+      - name: Ruff
+        run: ruff check .
+      - name: Pytest
+        run: pytest -q

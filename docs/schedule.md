@@ -15,6 +15,7 @@ football-data.co.uk is in no scheduled job (its terms); history refreshes stay m
 | `daily` | `15 6 * * *` | fixtures + yesterday's results (football-data.org, ESPN), FPL injuries, Kalshi, team news for kickoffs in the next 36 h, `validate --strict` (data-QA agent on a FAIL); commits `reports/qa/` | 0 | avg ~20,000-26,000, busiest day ~80,000-90,000 (team news, measured ~3,100 per match) + data-QA only on a new FAIL (~5,000) | ~350 |
 | `settle` | `40 5 * * *` | gate; the morning after a round: results, settle picks + CLV, refit models | 0 | 0 | ~60 |
 | `weekly` | `0 8 * * 2` (Tuesday) | review agent; commits `reports/weekly/` | 0 | ~6,000 once a week | ~15 |
+| `ci` | every push and pull request (not scheduled) | `ruff check .` and `pytest` (offline: the tests build their own SQLite databases; no secrets) | 0 | 0 | ~4 per push to `main` or PR update (billed only if the repo goes private; not in the totals) |
 | **Total** | | | **~120-195** (hard cap 400; guard refuses beyond it) | **under 200,000 per model per day** | **~1,500** |
 
 ### Why these triggers
@@ -120,6 +121,7 @@ minutes, which adds ~630 minutes and goes over the private allowance (then use o
 | daily | ~30 | ~10, ~21 on the busiest day (measured) | ~350 |
 | settle | ~30 (~10 active) | 1 / ~3 | ~60 |
 | weekly | ~4 | ~3 | ~15 |
+| ci | one per push to `main` or PR update | ~4 (estimate) | not in the total: 0 while the repo is public; if private again, ~40 pushes a month would add ~160 |
 | **Total** | | | **~1,500** |
 
 **Update 2026-11-28 (Phase 8):** the repository is now **public** (option 1 below), so standard

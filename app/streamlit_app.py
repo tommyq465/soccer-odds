@@ -19,7 +19,25 @@ os.environ.setdefault("ODDSMAKER_HOME", str(ROOT))  # config/ is read from this 
 
 import streamlit as st  # noqa: E402
 
+# Streamlit keeps imported modules in memory, and its file watcher only notices changes while a
+# browser session is open. A deploy that updates the checkout with nobody viewing (Community
+# Cloud after a push) would leave old copies of our modules running against new page scripts
+# (2026-11-30: AttributeError webhtml.hero). So on every run, if any of our own modules changed
+# on disk since it was imported, import all of them fresh (together: they import each other).
+OWN_MODULES = ("webhtml", "webdata", "webui")
+# read before importing, so an edit landing during the import is still seen as newer next run
+_mtimes = {n: os.path.getmtime(APP_DIR / f"{n}.py") for n in OWN_MODULES}
+if any(n in sys.modules and getattr(sys.modules[n], "_loaded_mtime", None) != _mtimes[n]
+       for n in OWN_MODULES):
+    for n in OWN_MODULES:
+        sys.modules.pop(n, None)
+
 import webui  # noqa: E402
+
+for _n in OWN_MODULES:
+    _m = sys.modules[_n]
+    if not hasattr(_m, "_loaded_mtime"):
+        _m._loaded_mtime = _mtimes[_n]
 
 st.set_page_config(page_title="Soccer Fair Odds", page_icon=":material/sports_soccer:",
                    layout="wide", initial_sidebar_state="collapsed")

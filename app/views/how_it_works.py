@@ -6,11 +6,12 @@ import webui
 
 min_ev = webui.min_ev()
 
-st.title("How it works")
-st.markdown(f"""
-We price the home win, draw and away win of every upcoming Premier League, La Liga,
-Bundesliga, Serie A and Ligue 1 match, several times a day, and compare our prices with the
-sportsbooks that are legal in Indiana.
+webui.header("How it works", "We price the home win, draw and away win of every upcoming "
+             "Premier League, La Liga, Bundesliga, Serie A and Ligue 1 match, several times a "
+             "day, and compare our prices with the sportsbooks that are legal in Indiana.")
+# an article column about 70 characters wide (.st-key-of_article in app/static/site.css)
+article = st.container(key="of_article")
+article.markdown(f"""
 
 ### Fair odds
 Odds are a price for a probability. If an outcome has a 50% chance, the fair price is even

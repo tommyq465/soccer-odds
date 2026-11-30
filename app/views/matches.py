@@ -5,21 +5,21 @@ import pandas as pd
 import streamlit as st
 
 import webdata
+import webhtml
 import webui
 
-st.title("Matches")
+webui.header("Matches", "Our fair odds against the best legal Indiana price for every match "
+             f"in the next {webdata.HORIZON_DAYS} days.")
 board = webui.board()
 min_ev = webui.min_ev()
 credits = webui.credits()
 fmt = webui.fmt()
-st.markdown("Our fair odds against the best legal Indiana price for every match in the next "
-            f"{webdata.HORIZON_DAYS} days.")
 
 # Line-movement chart without color: the best price is a thick white line, our fair odds a
 # dashed light-grey line, and each other book a grey shade plus a dash pattern (dash varies
 # fastest, so 12 books get distinct pairs).
-BEST_STYLE = ("#FFFFFF", [1, 0], 3.0)
-FAIR_STYLE = ("#D4D4D4", [4, 3], 2.0)
+BEST_STYLE = ("#FFFFFF", [1, 0], 2.0)
+FAIR_STYLE = ("#D4D4D4", [4, 3], 1.5)
 BOOK_GREYS = ["#B0B0B0", "#8C8C8C", "#6E6E6E"]  # 8.9, 5.7 and 3.8:1 on the #0E0E0E background
 BOOK_DASHES = [[1, 0], [8, 4], [2, 3], [10, 3, 2, 3]]
 FAIR = "Our fair odds"
@@ -35,26 +35,27 @@ EDGE_HELP = ("Edge = our fair probability × the book's decimal price − 1. '�
              "news hold.")
 
 
-def card_table(rows: list[webdata.OutcomeRow], fair_help: str) -> str:
+def chips(rows: list[webdata.OutcomeRow], fair_help: str) -> list[webhtml.Chip]:
+    """Value bet: solid white chip; held: outlined; an edge at or above MIN_EV whose sharp price
+    is too old to make it a value bet: a small text tag only."""
     m = f"{min_ev:.0%}"
-    head = ("<tr><th>Outcome</th>"
-            f'<th title="{webui.esc(fair_help)}">Fair odds</th><th>Best price</th>'
-            f'<th>Book</th><th title="{webui.esc(EDGE_HELP.format(m=m))}">Edge</th></tr>')
-    body = []
+    out = []
     for r in rows:
-        price, book = ((webui.odds(r.best[0], fmt), webdata.book_name(r.best[1]))
-                       if r.best else ("–", "no Indiana price yet"))
-        tags = []
-        if r.value_tag:
-            tags.append(webui.badge("value bet" if r.is_pick else f"≥ {m}", "value"))
-        if r.held:
-            tags.append(webui.badge("held", "held"))
-        edge = webui.pct(r.edge) + ("&nbsp;" + " ".join(tags) if tags else "")
-        body.append(f"<tr><td>{webui.esc(r.label)}</td>"
-                    f'<td class="num">{webui.odds(1 / r.p_fair, fmt)}</td>'
-                    f'<td class="num">{price}</td><td>{webui.esc(book)}</td>'
-                    f'<td class="num">{edge}</td></tr>')
-    return f'<table class="of-odds">{head}{"".join(body)}</table>'
+        state = "held" if r.held else ("value" if r.is_pick else "")
+        marker = ("held" if r.held else "value bet" if r.is_pick
+                  else f"≥ {m}" if r.value_tag else None)
+        out.append(webhtml.Chip(
+            label=r.label, fair=webui.odds(1 / r.p_fair, fmt),
+            best=webui.odds(r.best[0], fmt) if r.best else None,
+            book=webdata.book_name(r.best[1]) if r.best else None, state=state, marker=marker,
+            fair_help=fair_help))
+    return out
+
+
+def edge_line(rows: list[webdata.OutcomeRow]) -> None:
+    m = f"{min_ev:.0%}"
+    text = " · ".join(f"{r.label} {webui.pct(r.edge)}" for r in rows)
+    st.html(webhtml.lines([("Edge", text, [], EDGE_HELP.format(m=m))]))
 
 
 def movement_chart(match_id: int, outcome: str) -> None:
@@ -76,9 +77,9 @@ def movement_chart(match_id: int, outcome: str) -> None:
         styles = {best_name: BEST_STYLE, **styles}
     domain = list(styles)
     # line samples (not dots) in the legend, so the dash pattern and width show there too
-    legend = alt.Legend(title=None, symbolType="stroke", symbolSize=500)
+    legend = alt.Legend(title=None, symbolType="stroke", symbolSize=300)
     chart = alt.Chart(h).mark_line(
-        point=alt.OverlayMarkDef(size=18, filled=True), interpolate="step-after").encode(
+        point=alt.OverlayMarkDef(size=12, filled=True), interpolate="step-after").encode(
         x=alt.X("taken_at:T", title=None),
         y=alt.Y("decimal:Q", title="decimal odds", scale=alt.Scale(zero=False)),
         color=alt.Color("line:N", legend=legend, sort=domain,
@@ -92,33 +93,40 @@ def movement_chart(match_id: int, outcome: str) -> None:
                  alt.Tooltip("taken_at:T", title="taken", format="%a %d %b %H:%M"),
                  alt.Tooltip("decimal:Q", title="decimal", format=".2f")],
     ).properties(height=260)
-    st.altair_chart(chart, width="stretch")
+    webui.chart(chart)
+
+
+def sub(title: str, help_text: str | None = None) -> None:
+    """A small uppercase label over each part of the Details expander."""
+    st.html(webhtml.label(title, help_text))
 
 
 def injury_list(team_id: str, team: str, cutoff) -> None:
-    st.markdown(f"**{team}**")
+    st.html(f'<div class="of-sub">{webui.esc(team)}</div>')
     rows = webdata.injuries_as_of(board.injuries, team_id, cutoff, credits)
     if not rows:
         st.caption("No absences on record.")
         return
+    out = []
     for r in rows:
         bits = [STATUS[r["status"]]]
         if r["reason"]:
-            bits.append(webui.md(r["reason"]))
+            bits.append(r["reason"])
         back = r["expected_return"]
         if back and back.lower() not in (r["reason"] or "").lower():
-            bits.append(f"expected back: {webui.md(r['expected_return'])}")
+            bits.append(f"expected back: {back}")
         if r["importance"] == "key":
             bits.append("key player")
-        src = ", ".join(f"[{n}]({u})" if u else n for n, u in r["credits"])
-        st.markdown(f"- {webui.md(r['player'])}: {'; '.join(bits)} · source: {src}")
+        out.append((f"{r['player']}: {'; '.join(bits)}", r["credits"]))
+    st.html(webhtml.items(out))
 
 
-def details(m: pd.Series) -> None:
+def details(m: pd.Series, rows: list[webdata.OutcomeRow]) -> None:
     mid = int(m["id"])
+    edge_line(rows)
     why_this_price(m)
     prices = webdata.all_book_prices(board, mid)
-    st.markdown("**Every book's latest price**")
+    sub("Every book's latest price")
     if prices.empty:
         st.caption("No prices yet.")
     else:
@@ -130,34 +138,34 @@ def details(m: pd.Series) -> None:
             "Taken": [webui.age(t, board.now) for t in prices["taken_at"]],
         }), hide_index=True, width="stretch")
 
-    st.markdown("**Line movement**")
+    sub("Line movement")
     side = st.radio("Outcome", [m["home"], "Draw", m["away"]], horizontal=True,
                     key=f"side_{mid}", label_visibility="collapsed")
     movement_chart(mid, {m["home"]: "H", "Draw": "D", m["away"]: "A"}[side])
 
-    st.markdown("**Injuries and absences considered**", help=(
+    sub("Injuries and absences considered", (
         "Only facts that passed our checks are shown: FPL's official feed, ESPN, and Sports "
         "Mole previews where the quoted evidence names the player. No article text is "
         "reproduced."))
     cutoff = min(pd.Timestamp(board.now), pd.Timestamp(m["kickoff_utc"]))
-    c1, c2 = st.columns(2)
-    with c1:
-        injury_list(m["home_id"], m["home"], cutoff)
-    with c2:
-        injury_list(m["away_id"], m["away"], cutoff)
+    # stacked, not side by side: the card is half the page wide
+    injury_list(m["home_id"], m["home"], cutoff)
+    injury_list(m["away_id"], m["away"], cutoff)
 
     holds = board.holds[board.holds["match_id"] == mid] if not board.holds.empty else None
     if holds is not None and not holds.empty:
-        st.markdown("**News holds**")
+        sub("News holds")
+        out = []
         for h in holds.sort_values("event_at").itertuples():
             state = ("released " + webui.age(h.released_at, board.now)
                      if pd.notna(h.released_at) else "active")
-            st.markdown(f"- {webui.md(h.player)} ({board.team_names.get(h.team_id, h.team_id)}): "
+            out.append((f"{h.player} ({board.team_names.get(h.team_id, h.team_id)}): "
                         f"{TRIGGER.get(h.trigger, h.trigger)}, {webui.kickoff(h.event_at)}; "
-                        f"{state}")
+                        f"{state}", []))
+        st.html(webhtml.items(out))
 
     picks = board.picks[board.picks["match_id"] == mid] if not board.picks.empty else None
-    st.markdown("**Review agent**", help=(
+    sub("Review agent", (
         "Written weekly for the value bets current at that time; every number in it is "
         "checked against our database."))
     if picks is None or picks.empty:
@@ -168,7 +176,7 @@ def details(m: pd.Series) -> None:
             st.caption("No explanation yet: the review agent writes one each week for the "
                        "value bets current at that time.")
         for e in expl.unique():
-            st.markdown(f"_{webui.md(e)}_")
+            st.html(webhtml.quote(e))
 
 
 FORM_HELP = "Last five results, latest first; scores are the team's goals first."
@@ -179,50 +187,44 @@ def why_this_price(m: pd.Series) -> None:
     lines = webdata.why_this_price(board, m, credits, lambda x: webui.odds(x, fmt))
     if not lines:
         return
-    cells = []
-    for s in lines:
-        text = webui.esc(s.text)
-        if s.credits:
-            src = ", ".join(webui.link(n, u) for n, u in s.credits)
-            text += f' <span class="of-src">· source: {src}</span>'
-        tip = f' title="{webui.esc(FORM_HELP)}"' if s.label == "Form" else ""
-        cells.append(f'<div class="lbl"{tip}>{webui.esc(s.label)}</div>'
-                     f'<div class="val">{text}</div>')
-    st.markdown("**Why this price**")
-    st.markdown(f'<div class="of-lines">{"".join(cells)}</div>', unsafe_allow_html=True)
+    sub("Why this price")
+    st.html(webhtml.lines([(s.label, s.text, s.credits, FORM_HELP if s.label == "Form" else None)
+                           for s in lines]))
 
 
 def card(m: pd.Series) -> None:
-    with st.container(border=True):
+    mid = int(m["id"])
+    with st.container(border=True, key=f"mc_{mid}"):
         rows = webdata.match_card(board, m, min_ev)
-        head = (f'<div class="of-head"><span class="teams">{webui.esc(m["home"])} vs '
-                f'{webui.esc(m["away"])}</span>'
-                f'<span class="when">{webui.kickoff(m["kickoff_utc"])}</span></div>')
+        head = dict(league=webui.league_name(m["league"]), kickoff=webui.kickoff(m["kickoff_utc"]),
+                    home=m["home"], away=m["away"])
         if not rows:
-            st.markdown(head + '<div class="of-meta">Not priced yet (no sharp price).</div>',
-                        unsafe_allow_html=True)
+            st.html(webhtml.match_card(**head, chips=[], note="Not priced yet (no sharp price)."))
             return
-        pred = board.latest.loc[int(m["id"])]
+        pred = board.latest.loc[mid]
         sharp, taken = webui.sharp_label(pred["sharp_source"]), pred["sharp_taken_at"]
         taken_ago = webui.age(taken, board.now)
-        fair_help = f"Fair odds from {sharp}, margin removed; price taken {taken_ago}."
         stale = pd.isna(taken) or (
             pd.Timestamp(board.now) - pd.Timestamp(taken)).total_seconds() > STALE_HOURS * 3600
-        if stale:
-            head += (f'<div class="of-meta">Fair odds from a {sharp} price taken '
-                     f"{taken_ago}</div>")
-        st.markdown(head + card_table(rows, fair_help), unsafe_allow_html=True)
+        note = f"Fair odds from a {sharp} price taken {taken_ago}" if stale else None
+        fair_help = f"Our fair odds: {sharp}, margin removed; price taken {taken_ago}."
+        st.html(webhtml.match_card(**head, chips=chips(rows, fair_help), note=note))
         with st.expander("Details"):
-            details(m)
+            details(m, rows)
 
 
 if board.matches.empty:
-    st.info("No matches in the next 10 days.")
+    st.html(webhtml.empty("No matches", f"No matches in the next {webdata.HORIZON_DAYS} days."))
 else:
     present = set(board.matches["league"])
     leagues = [c for c in webui.LEAGUES if c in present]
     tabs = st.tabs([webui.league_name(c) for c in leagues])
     for code, tab in zip(leagues, tabs, strict=True):
         with tab:
-            for _, m in board.matches[board.matches["league"] == code].iterrows():
-                card(m)
+            ms = [m for _, m in board.matches[board.matches["league"] == code].iterrows()]
+            # rows of two (one column on a phone; row by row keeps kickoff order when stacked)
+            for i in range(0, len(ms), 2):
+                cols = st.columns(2, gap="medium")
+                for col, m in zip(cols, ms[i:i + 2], strict=False):
+                    with col:
+                        card(m)

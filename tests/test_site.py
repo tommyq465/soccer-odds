@@ -255,7 +255,8 @@ def test_every_page_renders_with_footer(tmp_path, monkeypatch):
                  "views/how_it_works.py"):
         at.switch_page(page).run()
         assert not at.exception, (page, at.exception)
-        footer = " ".join(m.value for m in at.markdown)  # full-contrast HTML footer
+        # full-contrast HTML footer (st.html)
+        footer = " ".join(str(h.proto.body) for h in at.get("html"))
         assert "1-800-GAMBLER" in footer and "21+" in footer
         assert "For information only, not betting advice" in footer
         assert ('Football data provided by the <a href="https://www.football-data.org/"'
@@ -423,3 +424,57 @@ def test_last_update_is_the_newest_prediction_or_snapshot(board):
     assert webdata.last_update(b) == want
     b.latest, b.snapshots = b.latest.iloc[0:0], b.snapshots.iloc[0:0]
     assert webdata.last_update(b) is None
+
+
+# --- HTML snippets (app/webhtml.py) and the stylesheet ------------------------------------------
+
+EVIL = '<script>alert("x")</script> & <img src=x onerror=alert(1)>'
+
+
+def test_html_snippets_escape_database_text():
+    """Team, player and book names and agent text come from the database (some scraped), so
+    every snippet must escape them."""
+    import webhtml
+
+    chip = webhtml.Chip(label=EVIL, fair="+136", best="-222", book=EVIL, state="value",
+                        marker=EVIL, fair_help=EVIL)
+    out = [
+        webhtml.match_card(EVIL, EVIL, EVIL, EVIL, [chip], note=EVIL),
+        webhtml.bet_card(webhtml.BetCard(EVIL, EVIL, EVIL, EVIL, "+120", "+130", EVIL, "+4.1%",
+                                         "1.0%", EVIL, explanation=EVIL)),
+        webhtml.tiles([webhtml.Tile(EVIL, EVIL, EVIL, EVIL)]),
+        webhtml.lines([(EVIL, EVIL, [(EVIL, "https://example.com/?a=1&b=<2>")], EVIL)]),
+        webhtml.items([(EVIL, [(EVIL, None)])]),
+        webhtml.quote(EVIL), webhtml.label(EVIL, EVIL), webhtml.empty(EVIL, EVIL),
+        webhtml.notice(EVIL), webhtml.masthead(EVIL, EVIL),
+    ]
+    for html_text in out:
+        assert "<script" not in html_text and "<img" not in html_text
+        assert "&lt;script&gt;" in html_text
+    # a value bet chip is the solid one; negative odds get a true minus sign
+    assert 'class="of-chip is-value"' in out[0] and "\u2212222" in out[0]
+
+
+def test_html_links_only_http():
+    import webhtml
+
+    assert webhtml.link("x", "javascript:alert(1)") == "x"
+    assert webhtml.link("FPL", "https://fantasy.premierleague.com/").startswith('<a href="https')
+
+
+def test_stylesheet_has_no_angle_brackets():
+    """Streamlit's sanitizer drops a whole <style> block whose text contains '<' + a letter,
+    so one stray '<' in a comment silently unstyles the site."""
+    from pathlib import Path
+
+    css = (Path(__file__).resolve().parents[1] / "app" / "static" / "site.css").read_text(
+        encoding="utf-8")
+    assert "<" not in css
+
+
+def test_footer_keeps_required_notices():
+    import webhtml
+
+    for text in ("21+", "1-800-GAMBLER", "For information only, not betting advice",
+                 "Football data provided by the", "https://www.football-data.org/"):
+        assert text in webhtml.FOOTER

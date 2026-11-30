@@ -1,0 +1,188 @@
+"""HTML snippets for the site (no Streamlit, tested in tests/test_site.py).
+
+Every function takes plain text and escapes it here, so a value read from the database (team,
+player and book names, scraped reasons, agent sentences) can never inject markup. Classes are
+styled by app/static/site.css.
+"""
+
+from __future__ import annotations
+
+import html
+from dataclasses import dataclass
+
+
+def esc(text) -> str:
+    return html.escape("" if text is None else str(text))
+
+
+def link(name, url: str | None) -> str:
+    """An escaped source link (plain name when there is no URL); only http(s) URLs link."""
+    if not url or not str(url).lower().startswith(("http://", "https://")):
+        return esc(name)
+    return f'<a href="{esc(url)}" target="_blank" rel="noopener">{esc(name)}</a>'
+
+
+def num(text) -> str:
+    """Escaped number text with a true minus sign (a hyphen looks like a gap in Inter's
+    tabular figures): '-215' -> '−215', '-2.6%' -> '−2.6%'."""
+    t = "" if text is None else str(text)
+    return esc("−" + t[1:] if t.startswith("-") else t)
+
+
+def _tip(help_text: str | None) -> str:
+    return f' title="{esc(help_text)}"' if help_text else ""
+
+
+# --- stat tiles ------------------------------------------------------------------------------
+
+@dataclass
+class Tile:
+    label: str
+    value: str
+    help: str | None = None
+    sub: str | None = None  # small line under the value
+
+
+def tiles(items: list[Tile]) -> str:
+    cells = []
+    for t in items:
+        sub = f'<div class="of-tile-sub">{esc(t.sub)}</div>' if t.sub else ""
+        cells.append(f'<div class="of-tile"><div class="of-label"{_tip(t.help)}>'
+                     f'{esc(t.label)}</div><div class="of-tile-v">{num(t.value)}</div>{sub}</div>')
+    return f'<div class="of-tiles">{"".join(cells)}</div>'
+
+
+# --- match cards -----------------------------------------------------------------------------
+
+@dataclass
+class Chip:
+    label: str  # team name or "Draw"
+    fair: str  # our fair odds, formatted
+    best: str | None  # best Indiana price, formatted (None: no price yet)
+    book: str | None
+    state: str = ""  # "value" (solid white), "held" (outlined) or ""
+    marker: str | None = None  # small text tag, e.g. "≥ 3%" or "value bet"
+    fair_help: str | None = None  # tooltip on the fair odds
+
+
+def chip(c: Chip) -> str:
+    state = f" is-{c.state}" if c.state in ("value", "held") else ""
+    tag = f'<span class="of-chip-tag">{esc(c.marker)}</span>' if c.marker else ""
+    best = (f'<div class="of-chip-best">best <span class="of-num">{num(c.best)}</span></div>'
+            f'<div class="of-chip-book">{esc(c.book)}</div>' if c.best
+            else '<div class="of-chip-best">no Indiana</div>'
+                 '<div class="of-chip-book">price yet</div>')
+    return (f'<div class="of-chip{state}"><div class="of-chip-top">'
+            f'<span class="of-chip-label">{esc(c.label)}</span>{tag}</div>'
+            f'<div class="of-chip-fair of-num"{_tip(c.fair_help or "Our fair odds")}>'
+            f"{num(c.fair)}</div>"
+            f"{best}</div>")
+
+
+def match_head(league: str, kickoff: str, home: str, away: str,
+               note: str | None = None) -> str:
+    """League and kickoff on top, then the two teams; `note` is a small line under them."""
+    note_html = f'<div class="of-note">{esc(note)}</div>' if note else ""
+    return (f'<div class="of-mhead"><div class="of-eyebrow"><span>{esc(league)}</span>'
+            f'<span>{esc(kickoff)}</span></div>'
+            f'<div class="of-teams"><span>{esc(home)}</span><span class="of-vs">vs</span>'
+            f'<span>{esc(away)}</span></div>{note_html}</div>')
+
+
+def match_card(league: str, kickoff: str, home: str, away: str, chips: list[Chip],
+               note: str | None = None) -> str:
+    body = ('<div class="of-chips">' + "".join(chip(c) for c in chips) + "</div>") if chips \
+        else ""
+    return match_head(league, kickoff, home, away, note) + body
+
+
+# --- value bet cards -------------------------------------------------------------------------
+
+@dataclass
+class BetCard:
+    league: str
+    kickoff: str
+    match: str
+    pick: str
+    fair: str
+    price: str
+    book: str
+    edge: str
+    stake: str
+    as_of: str
+    explanation: str | None = None
+
+
+def bet_card(b: BetCard) -> str:
+    def stat(label: str, value: str, strong: bool = False) -> str:
+        cls = "of-bet-v of-num" + (" is-strong" if strong else "")
+        return (f'<div><div class="of-label">{esc(label)}</div>'
+                f'<div class="{cls}">{num(value)}</div></div>')
+
+    why = (f'<p class="of-bet-why"><span class="of-label">Why</span> {esc(b.explanation)}</p>'
+           if b.explanation else "")
+    return (f'<div class="of-bet"><div class="of-eyebrow"><span>{esc(b.league)}</span>'
+            f'<span>{esc(b.kickoff)}</span></div>'
+            f'<div class="of-bet-match">{esc(b.match)}</div>'
+            f'<div class="of-bet-pick">{esc(b.pick)}</div>'
+            '<div class="of-bet-stats">'
+            + stat("Best price", b.price, strong=True) + stat("Book", b.book)
+            + stat("Fair odds", b.fair) + stat("Edge", b.edge, strong=True)
+            + stat("Stake", b.stake) + "</div>"
+            f'<div class="of-note">Judged by {esc(b.as_of)}</div>{why}</div>')
+
+
+# --- labeled lines ("Why this price") and misc -----------------------------------------------
+
+def lines(rows: list[tuple[str, str, list[tuple[str, str | None]], str | None]]) -> str:
+    """(label, text, credits, label tooltip) rows as a two-column grid."""
+    cells = []
+    for label, text, credits, tip in rows:
+        val = esc(text)
+        if credits:
+            val += (' <span class="of-src">· source: '
+                    + ", ".join(link(n, u) for n, u in credits) + "</span>")
+        cells.append(f'<div class="of-label"{_tip(tip)}>{esc(label)}</div>'
+                     f'<div class="of-line-v">{val}</div>')
+    return f'<div class="of-lines">{"".join(cells)}</div>'
+
+
+def items(rows: list[tuple[str, list[tuple[str, str | None]]]]) -> str:
+    """A plain list: each row is (text, credits); credits become escaped source links."""
+    lis = []
+    for text, credits in rows:
+        src = (' <span class="of-src">· source: '
+               + ", ".join(link(n, u) for n, u in credits) + "</span>") if credits else ""
+        lis.append(f"<li>{esc(text)}{src}</li>")
+    return f'<ul class="of-list">{"".join(lis)}</ul>'
+
+
+def quote(text: str) -> str:
+    return f'<blockquote class="of-quote">{esc(text)}</blockquote>'
+
+
+def label(text: str, help_text: str | None = None) -> str:
+    return f'<div class="of-label of-part"{_tip(help_text)}>{esc(text)}</div>'
+
+
+def empty(title: str, text: str) -> str:
+    return (f'<div class="of-empty"><div class="of-empty-t">{esc(title)}</div>'
+            f'<div class="of-empty-x">{esc(text)}</div></div>')
+
+
+def notice(text: str) -> str:
+    return f'<div class="of-notice">{esc(text)}</div>'
+
+
+def masthead(title: str, intro: str | None = None) -> str:
+    sub = f'<p class="of-intro">{esc(intro)}</p>' if intro else ""
+    return (f'<div class="of-masthead"><div class="of-eyebrow">Soccer Fair Odds</div>'
+            f"<h1>{esc(title)}</h1>{sub}</div>")
+
+
+FOOTER = (
+    '<footer class="of-foot">'
+    "21+ · Gambling problem? Call 1-800-GAMBLER · For information only, not betting advice "
+    "· Football data provided by the "
+    '<a href="https://www.football-data.org/" target="_blank" rel="noopener">'
+    "Football-Data.org API</a>.</footer>")

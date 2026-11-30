@@ -22,7 +22,7 @@ import streamlit as st  # noqa: E402
 import webui  # noqa: E402
 
 st.set_page_config(page_title="Soccer Fair Odds", page_icon=":material/sports_soccer:",
-                   layout="wide")
+                   layout="wide", initial_sidebar_state="collapsed")
 
 pages = [
     st.Page(APP_DIR / "views" / "value_bets.py", title="Value bets", icon=":material/paid:",
@@ -33,9 +33,8 @@ pages = [
     st.Page(APP_DIR / "views" / "how_it_works.py", title="How it works",
             icon=":material/help:"),
 ]
-# Our own sidebar (site name, links, one odds toggle, "updated" line) replaces the built-in menu
-page = st.navigation(pages, position="hidden")
+# Page links in Streamlit's top bar (a menu on phones); each page's header holds the odds toggle
+page = st.navigation(pages, position="top")
 webui.styles()
-webui.sidebar(pages)
 page.run()
 webui.footer()

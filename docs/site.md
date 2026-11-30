@@ -6,19 +6,22 @@ calls. Database reads are cached for 5 minutes (`webui.CACHE_TTL`).
 
 | Page | Shows |
 |---|---|
-| Value bets | current, unheld value bets: match, pick, fair odds, best Indiana price and book, edge, quarter-Kelly stake, age of the deciding sharp price |
-| Matches | league tabs; per match a bordered card with a compact table (outcome / fair odds / best price / book / edge, a white "value bet" or "≥ MIN_EV" badge and an outlined grey "held" badge in the edge cell; the sharp source and age in a hover tooltip, or under the header when older than 2 h); Details expander: "Why this price" as labeled lines (Market, Models, Form, Team news, Line movement; fixed template, `webdata.why_this_price`), every book's price, line movement, injuries as of kickoff (shown records only, credited), news holds, review-agent sentence |
+| Value bets | status strip (value bets now, matches priced, last updated); each current, unheld value bet as a large card: league and kickoff, match, pick, best Indiana price and book, fair odds, edge, quarter-Kelly stake, age of the deciding sharp price, review-agent sentence |
+| Matches | league tabs over a two-column grid of match cards (one column on phones): league and kickoff, the two teams, and three outcome chips with our fair odds (large) and the best Indiana price and book (small). A value bet is a solid white chip, a held bet an outlined chip, an edge ≥ MIN_EV without a fresh enough sharp price a small "≥ 3%" text tag; the sharp source and age in the fair-odds tooltip, or under the teams when older than 2 h. Details expander: the edge of each outcome, "Why this price" as labeled lines (Market, Models, Form, Team news, Line movement; fixed template, `webdata.why_this_price`), every book's price, line movement, injuries as of kickoff (shown records only, credited), news holds, review-agent sentence |
 | Track record | picks made since the 2026-11-16 freeze (each match + outcome once): ROI flat and quarter-Kelly, average CLV with coverage, beat-the-close rate, calibration of picks and of all fair odds |
 | How it works | fair odds, Shin devig, edge, CLV, why w = 0, the three AI agents |
 
-Sidebar on every page: site name, page links, one American/decimal toggle shared by all pages
-(`webui.fmt()`), and a "Prices updated" line (newest prediction or snapshot). One-line footer on
+Page links in Streamlit's top bar (a menu on phones). Each page header (`webui.header`) has the
+title and intro, one American/decimal toggle shared by all pages (`webui.fmt()`), and an
+"Updated" line (newest prediction or snapshot; full time on hover). One-line footer on
 every page: 21+, 1-800-GAMBLER, "For information only, not betting advice", and "Football data
 provided by the Football-Data.org API." (football-data.org terms). Each page has at most one
 sentence of intro; longer explanations are tooltips or on How it works.
 
 Files: `app/webdata.py` (all queries, no Streamlit, tested in `tests/test_site.py`),
-`app/webui.py` (engine, caching, formatting, footer), `app/views/*.py` (pages),
+`app/webui.py` (engine, caching, formatting, page header, chart theme, footer),
+`app/webhtml.py` (every custom HTML snippet; escapes all text itself, tested), `app/views/*.py` (pages),
+`app/static/` (`site.css`, the one stylesheet, and the Inter font with its licence),
 `app/requirements.txt` (slim dependency list Streamlit Cloud installs),
 `.streamlit/config.toml` (hides error details and the developer menu from visitors), `app/check_readonly.py`.
 
@@ -118,11 +121,20 @@ gitignored `secrets.toml`; never in `.env`, the repo or GitHub Actions.
 
 ## Design notes
 
-- Black, grey and white dark theme (`.streamlit/config.toml`): page #0E0E0E, sidebar and panels #262626,
-  text #FFFFFF, primary #D4D4D4. Nothing depends on color: a value tag is a white badge with bold black text,
-  a held tag an outlined grey badge (`webui.badge`). The line-movement chart draws the best price as a thick
-  white line, our fair odds dashed, and each other book as a grey shade plus a dash pattern. The footer is
-  full-contrast HTML, not a faded caption.
+- Black, grey and white dark theme (`.streamlit/config.toml`, redesigned 2026-11-30): page #0E0E0E, cards
+  #141414 with 1px #262626 borders and 12px corners, text #FFFFFF / #D4D4D4, labels #A3A3A3 (lowest
+  rendered text contrast 6.97:1). One stylesheet, `app/static/site.css`, inlined by `webui.styles()`;
+  it must contain no `<` (Streamlit's sanitizer drops the whole style block; tested). Centered max width
+  1120px, 8px spacing grid, type scale 12/14/16/20/28/36px, tabular numbers, small uppercase labels.
+- Font: Inter (variable woff2, SIL Open Font License) served from `app/static/` via
+  `server.enableStaticServing` and `[[theme.fontFaces]]`, so the browser contacts no third party.
+- Nothing depends on color: a value bet is a solid white chip with black text, a held bet an outlined chip.
+- Charts share one Altair theme (`webui.chart_theme`, used through `webui.chart`): thin marks, #262626
+  gridlines, no frame, Inter labels, legend below. The line-movement chart draws the best price as a
+  white line, our fair odds dashed, and each other book as a grey shade plus a dash pattern.
+- Custom HTML only where Streamlit has no element for it (cards, chips, tiles, labeled lines, footer);
+  all of it comes from `app/webhtml.py`, which escapes every value (team, player and book names, scraped
+  reasons, agent sentences) and links only http(s) URLs. The footer is full-contrast HTML.
 
 - Read-only twice over: the role has only SELECT (and read-only transactions by default), and the
   engine opens every transaction READ ONLY (`postgresql_readonly`).

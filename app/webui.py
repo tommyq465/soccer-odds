@@ -2,35 +2,20 @@
 
 from __future__ import annotations
 
-import html
 import os
 from datetime import UTC, datetime
+from pathlib import Path
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 from sqlalchemy import Engine, create_engine
 
 import webdata
+import webhtml
 from oddsmaker.config import LEAGUES, normalize_database_url
 from oddsmaker.pricing.odds import decimal_to_american, format_american
 from oddsmaker.pricing.params import load_pricing_params
-
-# Black, grey and white palette (theme in .streamlit/config.toml). Tags must read without color:
-# a value tag is a filled white badge in bold black, a held tag an outlined grey badge.
-_BADGE = ("display:inline-block;border-radius:0.5rem;padding:0 0.45rem;font-size:0.85em;"
-          "line-height:1.5;white-space:nowrap;")
-BADGE_STYLES = {
-    "value": _BADGE + "background:#FFFFFF;color:#000000;font-weight:700;"
-                      "border:1.5px solid #FFFFFF;",
-    "held": _BADGE + "background:transparent;color:#D4D4D4;font-weight:400;"
-                     "border:1.5px solid #A3A3A3;",
-}
-
-
-def badge(text: str, kind: str) -> str:
-    """Inline HTML badge (render with unsafe_allow_html=True); the text is escaped."""
-    return f'<span style="{BADGE_STYLES[kind]}">{html.escape(text)}</span>'
-
 
 CACHE_TTL = 300  # seconds: database reads are cached for 5 minutes
 # For a local preview without a secrets file (e.g. the local SQLite copy). Never a credential
@@ -113,16 +98,8 @@ def md(text) -> str:
     return out
 
 
-def esc(text) -> str:
-    """Database text shown literally inside our HTML snippets."""
-    return html.escape("" if text is None else str(text))
-
-
-def link(name: str, url: str | None) -> str:
-    """An escaped HTML source link (plain name when there is no URL)."""
-    if not url:
-        return esc(name)
-    return f'<a href="{esc(url)}" target="_blank" rel="noopener">{esc(name)}</a>'
+esc = webhtml.esc  # database text shown literally inside our HTML snippets
+link = webhtml.link  # an escaped source link
 
 
 def kickoff(ts) -> str:
@@ -151,87 +128,85 @@ def league_name(code: str) -> str:
     return lg.name if lg else code
 
 
-# --- page chrome: styles, sidebar, footer ----------------------------------------------------
+# --- page chrome: styles, header, charts, footer ---------------------------------------------
 
 ODDS_KEY = "odds_fmt"
 FORMATS = ("American", "Decimal")
-
-# Shared styles for our HTML snippets (match cards, labeled lines, metric grid, footer). Same
-# black/grey/white palette as .streamlit/config.toml; small text stays at #BDBDBD or brighter
-# (10.3:1 on #0E0E0E), so nothing important is faded.
-CSS = """
-<style>
-.of-head {display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline;
-  gap:0.1rem 1rem; margin-bottom:0.35rem;}
-.of-head .teams {font-size:1.15rem; font-weight:700; color:#FFFFFF;}
-.of-head .when, .of-meta {color:#BDBDBD; font-size:0.875rem;}
-.of-meta {margin:-0.2rem 0 0.4rem 0;}
-table.of-odds {width:100%; max-width:48rem; border-collapse:collapse; border:none !important;
-  font-size:0.95rem; margin:0 0 0.75rem 0;}
-table.of-odds th, table.of-odds td {border:none !important; background:transparent !important;
-  text-align:left; padding:0.3rem 1rem 0.3rem 0;}
-table.of-odds th {color:#BDBDBD; font-weight:600; font-size:0.8rem;
-  border-bottom:1px solid #404040 !important;}
-table.of-odds td {border-bottom:1px solid #262626 !important; vertical-align:top;}
-table.of-odds tr:last-child td {border-bottom:none !important;}
-table.of-odds .num {font-variant-numeric:tabular-nums; white-space:nowrap;}
-table.of-odds th[title] {text-decoration:underline dotted; cursor:help;}
-.of-lines {display:grid; grid-template-columns:max-content 1fr; gap:0.3rem 1rem;
-  font-size:0.925rem; line-height:1.45; margin-bottom:0.5rem;}
-.of-lines .lbl {color:#BDBDBD; font-weight:600; white-space:nowrap;}
-.of-lines .lbl[title] {text-decoration:underline dotted; cursor:help;}
-.of-src {color:#BDBDBD;}
-.of-src a, .of-foot a {color:#FFFFFF; text-decoration:underline;}
-.of-metrics {display:grid; grid-template-columns:repeat(auto-fit, minmax(9rem, 1fr));
-  gap:0.75rem; margin:0.25rem 0 0.5rem 0;}
-.of-metric {background:#1A1A1A; border:1px solid #404040; border-radius:0.5rem;
-  padding:0.6rem 0.8rem;}
-.of-metric .k {color:#BDBDBD; font-size:0.8rem;}
-.of-metric .k[title] {text-decoration:underline dotted; cursor:help;}
-.of-metric .v {color:#FFFFFF; font-size:1.5rem; font-weight:700;
-  font-variant-numeric:tabular-nums;}
-.of-brand {font-size:1.2rem; font-weight:700; color:#FFFFFF; margin:0 0 0.25rem 0;}
-.of-updated {color:#BDBDBD; font-size:0.8rem;}
-.of-foot {color:#BDBDBD; font-size:0.8rem; line-height:1.6; margin-top:2.5rem;}
-@media (max-width: 640px) {
-  .of-lines {grid-template-columns:1fr; gap:0 0;}
-  .of-lines .val {margin-bottom:0.35rem;}
-  table.of-odds {font-size:0.875rem;}
-  table.of-odds th, table.of-odds td {padding-right:0.5rem;}
-}
-</style>
-"""
+CSS_PATH = Path(__file__).resolve().parent / "static" / "site.css"
 
 
 def styles() -> None:
-    st.html(CSS)
+    """The one stylesheet (app/static/site.css); st.html inlines a .css file as a <style>
+    block, so it costs no extra request."""
+    st.html(CSS_PATH)
 
 
 def fmt() -> str:
-    """The odds format picked in the sidebar (one setting for every page)."""
+    """The odds format picked in the page header (one setting for every page)."""
     return st.session_state.get(ODDS_KEY) or "American"
 
 
-def sidebar(pages: list) -> None:
-    """Site name, page links, the odds-format toggle and one 'updated' line."""
-    with st.sidebar:
-        st.html('<div class="of-brand">Soccer Fair Odds</div>')
-        for pg in pages:
-            st.page_link(pg)
-        st.segmented_control("Odds format", FORMATS, default=FORMATS[0], key=ODDS_KEY)
+def updated_text() -> str:
+    b = board()
+    t = webdata.last_update(b)
+    if t is None:
+        return "no data yet"
+    return f"{pd.Timestamp(t):%a %d %b, %H:%M} UTC ({age(t, b.now)})"
+
+
+def header(title: str, intro: str | None = None) -> None:
+    """Page title and intro on the left; odds format and the 'updated' line on the right."""
+    left, right = st.columns([3, 1.3], vertical_alignment="bottom")
+    with left:
+        st.html(webhtml.masthead(title, intro))
+    with right, st.container(key="of_controls", gap="small"):
+        # keep the choice when the page changes (the widget's own state is dropped off-page)
+        st.session_state[ODDS_KEY] = st.session_state.get(ODDS_KEY) or FORMATS[0]
+        st.segmented_control("Odds format", FORMATS, key=ODDS_KEY)
         b = board()
         t = webdata.last_update(b)
-        when = (f"{pd.Timestamp(t):%a %d %b, %H:%M} UTC ({age(t, b.now)})"
-                if t is not None else "no data yet")
-        st.html(f'<div class="of-updated">Prices updated {when}</div>')
+        short = f"Updated {age(t, b.now)}" if t is not None else "No prices yet"
+        st.html(f'<div class="of-note of-updated" title="Prices updated {esc(updated_text())}">'
+                f"{esc(short)}</div>")
+
+
+def section(title: str, help_text: str | None = None) -> None:
+    tip = f' title="{esc(help_text)}"' if help_text else ""
+    st.html(f'<div class="of-section"{tip}>{esc(title)}</div>')
+
+
+# One chart style for the whole site: thin marks, faint gridlines, no frame, Inter labels.
+GRID = "#262626"
+AXIS_TEXT = "#A3A3A3"  # 7.4:1 on the card background
+
+
+@alt.theme.register("oddsmaker", enable=True)
+def chart_theme() -> alt.theme.ThemeConfig:
+    font = "Inter, system-ui, sans-serif"
+    axis = {"labelColor": AXIS_TEXT, "titleColor": AXIS_TEXT, "labelFont": font,
+            "titleFont": font, "labelFontSize": 12, "titleFontSize": 12, "titleFontWeight": 500,
+            "gridColor": GRID, "gridWidth": 1, "domain": False, "tickColor": GRID,
+            "tickSize": 4, "labelPadding": 6, "titlePadding": 12}
+    return {"config": {
+        "background": "transparent",
+        "view": {"stroke": None},
+        "font": font,
+        "axis": axis,
+        "legend": {"labelColor": "#D4D4D4", "titleColor": AXIS_TEXT, "labelFont": font,
+                   "titleFont": font, "labelFontSize": 12, "titleFontSize": 12,
+                   "orient": "bottom", "direction": "horizontal", "columns": 3,
+                   "symbolStrokeWidth": 1.5, "rowPadding": 6, "columnPadding": 16},
+        "line": {"strokeWidth": 1.5},
+        "point": {"size": 16, "filled": True},
+        "circle": {"stroke": None},
+    }}
+
+
+def chart(c) -> None:
+    """Every chart goes through here, with the site theme (not Streamlit's)."""
+    st.altair_chart(c, width="stretch", theme=None)
 
 
 def footer() -> None:
-    # One line (wraps on narrow screens). Not st.caption (60% opacity): the responsible-gambling
-    # text stays at full contrast, #BDBDBD on #0E0E0E is 10.3:1, and the link is white.
-    st.markdown(
-        '<div class="of-foot">'
-        "21+ · Gambling problem? Call 1-800-GAMBLER · For information only, not betting advice "
-        "· Football data provided by the "
-        '<a href="https://www.football-data.org/">Football-Data.org API</a>.</div>',
-        unsafe_allow_html=True)
+    # Full contrast (not a faded caption): #A3A3A3 on #0E0E0E is 7.4:1, the link is white.
+    st.html(webhtml.FOOTER)

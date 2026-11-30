@@ -1,0 +1,185 @@
+/* Soccer Fair Odds: the one stylesheet (inlined by webui.styles(); fonts in this folder).
+   Black, grey and white only. Contrast on the darkest surface used (#0E0E0E page, #141414 card):
+   text #FFFFFF 18.9:1, --text-2 #D4D4D4 13.0:1, --muted #A3A3A3 7.4:1 (all >= 4.5:1).
+   Spacing on an 8px grid; type scale 12 / 14 / 16 / 20 / 28 / 36 px. */
+
+:root {
+  --bg: #0E0E0E;
+  --card: #141414;
+  --card-hover: #191919;
+  --line: #262626;
+  --line-strong: #3A3A3A;
+  --text: #FFFFFF;
+  --text-2: #D4D4D4;
+  --muted: #A3A3A3;
+  --radius: 12px;
+  --radius-sm: 8px;
+  --s1: 8px; --s2: 16px; --s3: 24px; --s4: 32px; --s5: 40px; --s6: 48px;
+}
+
+/* --- page frame ---------------------------------------------------------------------------- */
+[data-testid="stMainBlockContainer"] {
+  max-width: 1120px;
+  padding: 96px var(--s3) var(--s6);  /* clears Streamlit's fixed 60px top bar */
+}
+[data-testid="stHeader"] { background: rgba(14, 14, 14, 0.92); backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--line); }
+[data-testid="stDecoration"] { display: none; }
+hr { display: none; }  /* no stray dividers */
+.of-num, [data-testid="stDataFrame"], [data-testid="stTable"] {
+  font-variant-numeric: tabular-nums; }
+
+/* --- type ---------------------------------------------------------------------------------- */
+.of-eyebrow, .of-label {
+  font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--muted); line-height: 16px;
+}
+.of-eyebrow { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--s2); }
+[title].of-label, .of-label[title], .of-eyebrow [title] { cursor: help;
+  text-decoration: underline dotted; text-underline-offset: 3px; }
+.of-masthead h1 { font-size: 36px; line-height: 44px; font-weight: 700; letter-spacing: -0.02em;
+  margin: var(--s1) 0 0; padding: 0; color: var(--text); }
+.of-intro { font-size: 16px; line-height: 24px; color: var(--text-2); margin: var(--s1) 0 0;
+  max-width: 70ch; }
+.of-note { font-size: 14px; line-height: 20px; color: var(--muted); margin-top: var(--s1); }
+.of-section { font-size: 20px; line-height: 28px; font-weight: 600; color: var(--text);
+  margin: var(--s2) 0 0; }
+.of-notice { font-size: 14px; line-height: 20px; color: var(--text-2); padding: 12px var(--s2);
+  border: 1px solid var(--line-strong); border-radius: var(--radius-sm); }
+
+/* the odds-format control and "updated" line, top right of every page */
+.st-key-of_controls { align-items: flex-end; }
+.st-key-of_controls .of-note { margin-top: 0; text-align: right; white-space: nowrap; }
+.of-updated { cursor: help; }
+.st-key-of_controls [data-testid="stWidgetLabel"] { display: none; }
+
+/* --- stat tiles ---------------------------------------------------------------------------- */
+.of-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(176px, 1fr));
+  gap: var(--s2); }
+.of-tile { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: var(--s2) 20px; }
+.of-tile-v { font-size: 28px; line-height: 36px; font-weight: 600; color: var(--text);
+  margin-top: var(--s1); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.of-tile-sub { font-size: 12px; line-height: 16px; color: var(--muted); margin-top: 4px; }
+
+/* --- cards (match cards are Streamlit containers keyed "mc_" + match id; no angle brackets in this file: the sanitizer drops the whole sheet) ---------------------------- */
+[class*="st-key-mc_"] {
+  background: var(--card); border: 1px solid var(--line) !important;
+  border-radius: var(--radius) !important; padding: 20px !important;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+[class*="st-key-mc_"]:hover { border-color: var(--line-strong) !important;
+  background: var(--card-hover); }
+.of-teams { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s1);
+  margin-top: var(--s1); font-size: 20px; line-height: 28px; font-weight: 600; color: var(--text); }
+.of-vs { font-size: 14px; font-weight: 400; color: var(--muted); }
+
+.of-chips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s1);
+  margin-top: var(--s2); }
+.of-chip { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 12px;
+  background: var(--bg); min-width: 0; }
+.of-chip-top { display: flex; justify-content: space-between; gap: 4px; align-items: baseline; }
+.of-chip-label { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--text-2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.of-chip-tag { font-size: 12px; line-height: 16px; font-weight: 600; white-space: nowrap; }
+.of-chip-fair { font-size: 20px; line-height: 28px; font-weight: 600; color: var(--text);
+  margin-top: 4px; }
+.of-chip-best, .of-chip-book { font-size: 12px; line-height: 16px; color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.of-chip-best { margin-top: 4px; }
+.of-chip-best .of-num { color: var(--text-2); font-weight: 600; }
+/* value bet: solid white chip, black text (21:1) */
+.of-chip.is-value { background: #FFFFFF; border-color: #FFFFFF; }
+.of-chip.is-value * { color: #000000 !important; }
+/* held: outlined */
+.of-chip.is-held { border: 1.5px solid var(--text-2); }
+
+/* expander inside a card */
+[class*="st-key-mc_"] [data-testid="stExpander"] details { border: none; border-top: 1px solid
+  var(--line); border-radius: 0; background: transparent; margin-top: var(--s1); }
+[class*="st-key-mc_"] [data-testid="stExpander"] summary { padding: 12px 0 4px; font-size: 14px;
+  color: var(--text-2); }
+[class*="st-key-mc_"] [data-testid="stExpander"] summary:hover { color: var(--text); }
+[class*="st-key-mc_"] [data-testid="stExpanderDetails"] { padding: var(--s1) 0 0; }
+
+/* --- value bet cards ----------------------------------------------------------------------- */
+.of-bet { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: var(--s3); margin-bottom: var(--s2); transition: border-color 120ms ease; }
+.of-bet:hover { border-color: var(--line-strong); }
+.of-bet-match { font-size: 16px; line-height: 24px; color: var(--text-2); margin-top: var(--s1); }
+.of-bet-pick { font-size: 28px; line-height: 36px; font-weight: 700; color: var(--text);
+  letter-spacing: -0.01em; }
+.of-bet-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: var(--s2); margin-top: var(--s3); padding-top: var(--s2); border-top: 1px solid var(--line); }
+.of-bet-v { font-size: 16px; line-height: 24px; color: var(--text-2); margin-top: 4px; }
+.of-bet-v.is-strong { font-size: 20px; line-height: 28px; font-weight: 600; color: var(--text); }
+.of-bet-why { font-size: 14px; line-height: 22px; color: var(--text-2); margin: var(--s2) 0 0;
+  max-width: 70ch; }
+.of-bet-why .of-label { margin-right: var(--s1); }
+
+.of-empty { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: var(--s4) var(--s3); text-align: center; }
+.of-empty-t { font-size: 20px; line-height: 28px; font-weight: 600; color: var(--text); }
+.of-empty-x { font-size: 14px; line-height: 20px; color: var(--muted); margin: var(--s1) auto 0;
+  max-width: 56ch; }
+
+/* --- labeled lines ("Why this price") ------------------------------------------------------ */
+.of-lines { display: grid; grid-template-columns: max-content 1fr; gap: 12px var(--s2);
+  font-size: 14px; line-height: 20px; }
+.of-lines .of-label { padding-top: 2px; }
+.of-line-v { color: var(--text-2); }
+.of-src { color: var(--muted); }
+.of-src a, .of-foot a, .of-article a { color: var(--text); text-decoration: underline;
+  text-underline-offset: 2px; }
+
+/* --- Streamlit widgets --------------------------------------------------------------------- */
+[data-testid="stTabs"] [role="tablist"] { gap: var(--s3); border-bottom: 1px solid var(--line); }
+[data-testid="stTabs"] [role="tab"] { padding: 0 0 12px; }
+[data-testid="stTabs"] [role="tab"] p { font-size: 14px; font-weight: 600; color: var(--muted); }
+[data-testid="stTabs"] [role="tab"][aria-selected="true"] p { color: var(--text); }
+[data-testid="stTabs"] [data-baseweb="tab-border"] { display: none; }
+[data-testid="stDataFrame"] { border: 1px solid var(--line); border-radius: var(--radius-sm); }
+/* captions: Streamlit fades them to 60%, which would put grey text under 4.5:1; full opacity,
+   #A3A3A3 is 7.3:1 on a card */
+[data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] * {
+  color: var(--muted) !important; opacity: 1 !important; }
+[data-testid="stVegaLiteChart"] { background: transparent; }
+.of-part { margin-top: var(--s1); }
+.of-list { margin: 0; padding-left: 20px; font-size: 14px; line-height: 20px; color: var(--text-2); }
+.of-list li { margin: 4px 0; }
+.of-quote { margin: 0; padding: 4px 0 4px 12px; border-left: 2px solid var(--line-strong);
+  font-size: 14px; line-height: 22px; color: var(--text-2); }
+.of-sub { font-size: 14px; line-height: 20px; font-weight: 600; color: var(--text);
+  margin: var(--s1) 0 0; }
+
+/* --- article (How it works) ---------------------------------------------------------------- */
+.st-key-of_article { max-width: 70ch; }
+.st-key-of_article h3 { font-size: 20px; line-height: 28px; font-weight: 600;
+  margin: var(--s4) 0 var(--s1); padding: 0; letter-spacing: -0.01em; }
+.st-key-of_article p, .st-key-of_article li { font-size: 16px; line-height: 26px;
+  color: var(--text-2); }
+.st-key-of_article strong { color: var(--text); font-weight: 600; }
+
+/* --- footer -------------------------------------------------------------------------------- */
+.of-foot { font-size: 12px; line-height: 20px; color: var(--muted); margin-top: var(--s6);
+  padding-top: var(--s2); border-top: 1px solid var(--line); }
+
+/* --- phone --------------------------------------------------------------------------------- */
+@media (max-width: 640px) {
+  [data-testid="stMainBlockContainer"] { padding: 80px var(--s2) var(--s5); }
+  .of-masthead h1 { font-size: 28px; line-height: 36px; }
+  .st-key-of_controls { align-items: flex-start; }
+  .st-key-of_controls .of-note { text-align: left; }
+  .of-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s1); }
+  .of-tile { padding: 12px var(--s2); }
+  .of-tile-v { font-size: 20px; line-height: 28px; }
+  [class*="st-key-mc_"] { padding: var(--s2) !important; }
+  .of-chip { padding: var(--s1); }
+  .of-chip-top { flex-direction: column; gap: 0; }  /* tag under the name, not squeezing it */
+  .of-chip-label { max-width: 100%; }
+  .of-chip-fair { font-size: 16px; line-height: 24px; }
+  .of-lines { grid-template-columns: 1fr; gap: 2px 0; }
+  .of-lines .of-line-v { margin-bottom: var(--s1); }
+  .of-bet { padding: var(--s2); }
+  .of-bet-pick { font-size: 20px; line-height: 28px; }
+}

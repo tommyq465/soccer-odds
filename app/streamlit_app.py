@@ -25,8 +25,8 @@ st.set_page_config(page_title="Soccer Fair Odds", page_icon=":material/sports_so
                    layout="wide", initial_sidebar_state="collapsed")
 
 pages = [
-    st.Page(APP_DIR / "views" / "value_bets.py", title="Value bets", icon=":material/paid:",
-            default=True),
+    st.Page(APP_DIR / "views" / "home.py", title="Home", icon=":material/home:", default=True),
+    st.Page(APP_DIR / "views" / "value_bets.py", title="Value bets", icon=":material/paid:"),
     st.Page(APP_DIR / "views" / "matches.py", title="Matches", icon=":material/sports_soccer:"),
     st.Page(APP_DIR / "views" / "track_record.py", title="Track record",
             icon=":material/monitoring:"),

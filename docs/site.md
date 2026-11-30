@@ -6,6 +6,7 @@ calls. Database reads are cached for 5 minutes (`webui.CACHE_TTL`).
 
 | Page | Shows |
 |---|---|
+| Home (default) | hero (site name, tagline, a faint pitch drawn in CSS), status strip (value bets now, matches priced in the next 7 days, finished matches tracked since the freeze, last updated), how it works in three steps with line icons, the next 4 kickoffs as compact cards with fair home/draw/away odds (each links to Matches), buttons to Value bets, Matches and Track record |
 | Value bets | status strip (value bets now, matches priced, last updated); each current, unheld value bet as a large card: league and kickoff, match, pick, best Indiana price and book, fair odds, edge, quarter-Kelly stake, age of the deciding sharp price, review-agent sentence |
 | Matches | league tabs over a two-column grid of match cards (one column on phones): league and kickoff, the two teams, and three outcome chips with our fair odds (large) and the best Indiana price and book (small). A value bet is a solid white chip, a held bet an outlined chip, an edge ≥ MIN_EV without a fresh enough sharp price a small "≥ 3%" text tag; the sharp source and age in the fair-odds tooltip, or under the teams when older than 2 h. Details expander: the edge of each outcome, "Why this price" as labeled lines (Market, Models, Form, Team news, Line movement; fixed template, `webdata.why_this_price`), every book's price, line movement, injuries as of kickoff (shown records only, credited), news holds, review-agent sentence |
 | Track record | picks made since the 2026-11-16 freeze (each match + outcome once): ROI flat and quarter-Kelly, average CLV with coverage, beat-the-close rate, calibration of picks and of all fair odds |
@@ -126,6 +127,8 @@ gitignored `secrets.toml`; never in `.env`, the repo or GitHub Actions.
   rendered text contrast 6.97:1). One stylesheet, `app/static/site.css`, inlined by `webui.styles()`;
   it must contain no `<` (Streamlit's sanitizer drops the whole style block; tested). Centered max width
   1120px, 8px spacing grid, type scale 12/14/16/20/28/36px, tabular numbers, small uppercase labels.
+- Inline `<svg>` is stripped by Streamlit's sanitizer, so the Home pitch and step icons are URL-encoded
+  SVG data URIs in `site.css` (no extra request).
 - Font: Inter (variable woff2, SIL Open Font License) served from `app/static/` via
   `server.enableStaticServing` and `[[theme.fontFaces]]`, so the browser contacts no third party.
 - Nothing depends on color: a value bet is a solid white chip with black text, a held bet an outlined chip.

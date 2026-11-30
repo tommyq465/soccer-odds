@@ -251,6 +251,29 @@ def best_prices(board: Board, match_id: int) -> dict[str, tuple[float, str] | No
     return out
 
 
+def priced_within(board: Board, days: int) -> int:
+    """Matches kicking off in the next `days` days that have a fair price (a prediction)."""
+    if board.matches.empty or board.latest.empty:
+        return 0
+    soon = board.matches[board.matches["kickoff_utc"] <= pd.Timestamp(board.now)
+                         + pd.Timedelta(days=days)]
+    return int(soon["id"].astype(int).isin(board.latest.index).sum())
+
+
+def next_kickoffs(board: Board, n: int = 4) -> list[dict]:
+    """The next `n` matches by kickoff, each with its fair probabilities (None if unpriced)."""
+    if board.matches.empty:
+        return []
+    out = []
+    for _, m in board.matches.sort_values(["kickoff_utc", "id"]).head(n).iterrows():
+        mid = int(m["id"])
+        priced = not board.latest.empty and mid in board.latest.index
+        probs = fair_probs(board.latest.loc[mid]) if priced else None
+        out.append({"id": mid, "league": m["league"], "kickoff_utc": m["kickoff_utc"],
+                    "home": m["home"], "away": m["away"], "probs": probs})
+    return out
+
+
 def fair_probs(pred) -> dict[str, float]:
     return {"H": float(pred["p_final_h"]), "D": float(pred["p_final_d"]),
             "A": float(pred["p_final_a"])}

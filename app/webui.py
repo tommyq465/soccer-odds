@@ -159,10 +159,18 @@ def header(title: str, intro: str | None = None) -> None:
     left, right = st.columns([3, 1.3], vertical_alignment="bottom")
     with left:
         st.html(webhtml.masthead(title, intro))
-    with right, st.container(key="of_controls", gap="small"):
+    with right:
+        controls()
+
+
+def controls(updated: bool = True) -> None:
+    """The odds-format toggle and (unless `updated` is False) the 'Updated' line."""
+    with st.container(key="of_controls", gap="small"):
         # keep the choice when the page changes (the widget's own state is dropped off-page)
         st.session_state[ODDS_KEY] = st.session_state.get(ODDS_KEY) or FORMATS[0]
         st.segmented_control("Odds format", FORMATS, key=ODDS_KEY)
+        if not updated:
+            return
         b = board()
         t = webdata.last_update(b)
         short = f"Updated {age(t, b.now)}" if t is not None else "No prices yet"

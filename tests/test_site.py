@@ -251,8 +251,8 @@ def test_every_page_renders_with_footer(tmp_path, monkeypatch):
     build(eng, datetime.now(UTC))
     monkeypatch.setenv("ODDSMAKER_SITE_DATABASE_URL", url)
     at = AppTest.from_file("../app/streamlit_app.py", default_timeout=60).run()
-    for page in ("views/value_bets.py", "views/matches.py", "views/track_record.py",
-                 "views/how_it_works.py"):
+    for page in ("views/home.py", "views/value_bets.py", "views/matches.py",
+                 "views/track_record.py", "views/how_it_works.py"):
         at.switch_page(page).run()
         assert not at.exception, (page, at.exception)
         # full-contrast HTML footer (st.html)
@@ -478,3 +478,29 @@ def test_footer_keeps_required_notices():
     for text in ("21+", "1-800-GAMBLER", "For information only, not betting advice",
                  "Football data provided by the", "https://www.football-data.org/"):
         assert text in webhtml.FOOTER
+
+
+def test_home_status_and_next_kickoffs(tmp_path):
+    eng = get_engine(f"sqlite:///{(tmp_path / 'h.db').as_posix()}")
+    create_all(eng)
+    build(eng, NOW)
+    b = webdata.load_board(eng, NOW)
+    # both upcoming matches kick off in 2 days and are priced
+    assert webdata.priced_within(b, 7) == 2 and webdata.priced_within(b, 1) == 0
+    nxt = webdata.next_kickoffs(b, 4)
+    assert [k["home"] for k in nxt] == ["Arsenal", "Everton"]  # kickoff order, max n
+    assert all(abs(sum(k["probs"].values()) - 1) < 1e-6 for k in nxt)
+    assert len(webdata.next_kickoffs(b, 1)) == 1
+
+
+def test_home_snippets_escape_database_text():
+    import webhtml
+
+    card = webhtml.kickoff_card(EVIL, EVIL, EVIL, EVIL, ("+120", "-150", EVIL))
+    assert "<script" not in card and "<img" not in card and "&lt;script&gt;" in card
+    assert 'href="matches"' in card and "−150" in card
+    assert "Not priced yet" in webhtml.kickoff_card("EPL", "x", "A", "B", None)
+    hero = webhtml.hero(EVIL, EVIL, EVIL)
+    assert "<script" not in hero and 'class="of-pitch"' in hero
+    steps = webhtml.steps([("flag", EVIL, EVIL)])
+    assert "<script" not in steps and "Step 1" in steps

@@ -180,6 +180,57 @@ def masthead(title: str, intro: str | None = None) -> str:
             f"<h1>{esc(title)}</h1>{sub}</div>")
 
 
+# --- Home page -------------------------------------------------------------------------------
+
+# A football pitch in thin lines, drawn by site.css (.of-pitch) behind the hero text.
+PITCH = '<div class="of-pitch" aria-hidden="true"></div>'
+
+
+def hero(title: str, tagline: str, eyebrow: str) -> str:
+    return (f'<div class="of-hero">{PITCH}<div class="of-hero-text">'
+            f'<div class="of-eyebrow">{esc(eyebrow)}</div><h1>{esc(title)}</h1>'
+            f'<p class="of-tagline">{esc(tagline)}</p></div></div>')
+
+
+ICON_NAMES = ("market", "margin", "flag")  # simple line icons drawn by site.css
+
+
+def icon(name: str) -> str:
+    if name not in ICON_NAMES:
+        raise ValueError(name)
+    return f'<span class="of-icon of-icon-{name}" aria-hidden="true"></span>'
+
+
+def steps(rows: list[tuple[str, str, str]]) -> str:
+    """(icon name, title, text) per step, numbered in order."""
+    lis = "".join(
+        f'<li class="of-step"><span class="of-step-icon">{icon(i)}</span>'
+        f'<div class="of-label">Step {n}</div><div class="of-step-t">{esc(t)}</div>'
+        f'<p class="of-step-x">{esc(x)}</p></li>'
+        for n, (i, t, x) in enumerate(rows, start=1))
+    return f'<ol class="of-steps">{lis}</ol>'
+
+
+def kickoff_card(league: str, kickoff: str, home: str, away: str,
+                 odds: tuple[str, str, str] | None, href: str = "matches") -> str:
+    """A compact match card linking to the Matches page; `odds` = fair home/draw/away."""
+    if odds:
+        cells = "".join(f'<div><div class="of-label">{esc(k)}</div>'
+                        f'<div class="of-kick-v of-num">{num(v)}</div></div>'
+                        for k, v in zip(("Home", "Draw", "Away"), odds, strict=True))
+        body = f'<div class="of-kick-odds">{cells}</div>'
+    else:
+        body = '<div class="of-note">Not priced yet</div>'
+    return (f'<a class="of-kick" href="{esc(href)}" target="_self" title="Open in Matches">'
+            f'<div class="of-eyebrow"><span>{esc(league)}</span><span>{esc(kickoff)}</span>'
+            f'</div><div class="of-kick-teams"><div>{esc(home)}</div><div>{esc(away)}</div>'
+            f"</div>{body}</a>")
+
+
+def kickoff_grid(cards: list[str]) -> str:
+    return f'<div class="of-kicks">{"".join(cards)}</div>'
+
+
 FOOTER = (
     '<footer class="of-foot">'
     "21+ · Gambling problem? Call 1-800-GAMBLER · For information only, not betting advice "

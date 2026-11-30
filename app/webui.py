@@ -184,8 +184,10 @@ def section(title: str, help_text: str | None = None) -> None:
 
 
 # One chart style for the whole site: thin marks, faint gridlines, no frame, Inter labels.
-GRID = "#262626"
-AXIS_TEXT = "#A3A3A3"  # 7.4:1 on the card background
+GRID = "#26303B"
+AXIS_TEXT = "#9AA4B2"  # 7.6:1 on the page, 6.9:1 on a card
+ACCENT = "#C6F432"  # "our fair odds" line only
+LOSS = "#FF6B6B"  # losses, negative edge / CLV
 
 
 @alt.theme.register("oddsmaker", enable=True)
@@ -200,7 +202,7 @@ def chart_theme() -> alt.theme.ThemeConfig:
         "view": {"stroke": None},
         "font": font,
         "axis": axis,
-        "legend": {"labelColor": "#D4D4D4", "titleColor": AXIS_TEXT, "labelFont": font,
+        "legend": {"labelColor": "#C9D1DB", "titleColor": AXIS_TEXT, "labelFont": font,
                    "titleFont": font, "labelFontSize": 12, "titleFontSize": 12,
                    "orient": "bottom", "direction": "horizontal", "columns": 3,
                    "symbolStrokeWidth": 1.5, "rowPadding": 6, "columnPadding": 16},
@@ -216,5 +218,5 @@ def chart(c) -> None:
 
 
 def footer() -> None:
-    # Full contrast (not a faded caption): #A3A3A3 on #0E0E0E is 7.4:1, the link is white.
+    # Full contrast (not a faded caption): #9AA4B2 on #0B0F14 is 7.6:1, the link is lime (15.0:1).
     st.html(webhtml.FOOTER)

@@ -26,6 +26,8 @@ st.html(webhtml.tiles([
     webhtml.Tile("ROI, quarter-Kelly", webui.pct(tr.kelly_roi),
                  f"stake-weighted, over {tr.settled} settled picks"),
     webhtml.Tile("Average CLV", webui.pct(tr.clv_mean), clv_help,
+                 negative=tr.clv_mean is not None and pd.notna(tr.clv_mean)
+                 and round(tr.clv_mean * 100, 1) < 0,
                  sub=f"{tr.clv_n} of {tr.made} with a closing line"),
 ]))
 if tr.settled < webdata.SMALL_SAMPLE:
@@ -36,8 +38,8 @@ if tr.settled < webdata.SMALL_SAMPLE:
 def calibration_chart(cal: pd.DataFrame) -> None:
     # Black/grey/white theme: a light-grey dashed diagonal under white dots
     diag = alt.Chart(pd.DataFrame({"x": [0, 1], "y": [0, 1]})).mark_line(
-        strokeDash=[4, 4], strokeWidth=1, color="#8C8C8C").encode(x="x:Q", y="y:Q")
-    pts = alt.Chart(cal).mark_circle(opacity=0.9, color="#FFFFFF").encode(
+        strokeDash=[4, 4], strokeWidth=1, color="#6B7684").encode(x="x:Q", y="y:Q")
+    pts = alt.Chart(cal).mark_circle(opacity=0.9, color="#F5F7FA").encode(
         x=alt.X("predicted:Q", title="our fair probability", scale=alt.Scale(domain=[0, 1]),
                 axis=alt.Axis(format="%")),
         y=alt.Y("observed:Q", title="how often it happened", scale=alt.Scale(domain=[0, 1]),
@@ -76,7 +78,7 @@ if s.empty:
     st.html(webhtml.empty("None yet", "Settled picks appear here after their matches finish."))
 else:
     s = s.sort_values("kickoff_utc", ascending=False)
-    st.dataframe(pd.DataFrame({
+    table = pd.DataFrame({
         "Kickoff": s["kickoff_utc"].map(webui.kickoff),
         "Match": s["match"],
         "Score": [f"{h:.0f}–{a:.0f}" if pd.notna(h) else "–"
@@ -88,4 +90,10 @@ else:
         "Edge": s["ev"].map(webui.pct),
         "CLV": s["clv"].map(webui.pct),
         "Result": s["result"],
-    }), hide_index=True, width="stretch")
+    })
+    # meaning color only: losses and negative edge / CLV (no other cell is colored)
+    loss = f"color: {webui.LOSS}"
+    st.dataframe(table.style.map(lambda v: loss if str(v).startswith("-") else "",
+                                 subset=["Edge", "CLV"])
+                 .map(lambda v: loss if v == "loss" else "", subset=["Result"]),
+                 hide_index=True, width="stretch")

@@ -18,9 +18,9 @@ fmt = webui.fmt()
 # Line-movement chart without color: the best price is a thick white line, our fair odds a
 # dashed light-grey line, and each other book a grey shade plus a dash pattern (dash varies
 # fastest, so 12 books get distinct pairs).
-BEST_STYLE = ("#FFFFFF", [1, 0], 2.0)
-FAIR_STYLE = ("#D4D4D4", [4, 3], 1.5)
-BOOK_GREYS = ["#B0B0B0", "#8C8C8C", "#6E6E6E"]  # 8.9, 5.7 and 3.8:1 on the #0E0E0E background
+BEST_STYLE = ("#F5F7FA", [1, 0], 2.0)
+FAIR_STYLE = (webui.ACCENT, [4, 3], 1.5)  # the accent
+BOOK_GREYS = ["#B3BCC7", "#8792A0", "#6B7684"]  # 9.4, 6.0 and 4.2:1 on the #0B0F14 page
 BOOK_DASHES = [[1, 0], [8, 4], [2, 3], [10, 3, 2, 3]]
 FAIR = "Our fair odds"
 
@@ -54,8 +54,8 @@ def chips(rows: list[webdata.OutcomeRow], fair_help: str) -> list[webhtml.Chip]:
 
 def edge_line(rows: list[webdata.OutcomeRow]) -> None:
     m = f"{min_ev:.0%}"
-    text = " · ".join(f"{r.label} {webui.pct(r.edge)}" for r in rows)
-    st.html(webhtml.lines([("Edge", text, [], EDGE_HELP.format(m=m))]))
+    st.html(webhtml.edge_row("Edge", [(r.label, webui.pct(r.edge)) for r in rows],
+                             EDGE_HELP.format(m=m)))
 
 
 def movement_chart(match_id: int, outcome: str) -> None:

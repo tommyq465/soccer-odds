@@ -504,3 +504,12 @@ def test_home_snippets_escape_database_text():
     assert "<script" not in hero and 'class="of-pitch"' in hero
     steps = webhtml.steps([("flag", EVIL, EVIL)])
     assert "<script" not in steps and "Step 1" in steps
+
+
+def test_negative_values_use_the_loss_color_only():
+    import webhtml
+
+    row = webhtml.edge_row("Edge", [("Arsenal", "-2.6%"), ("Draw", "+4.1%"), (EVIL, "0.0%")])
+    assert row.count("of-neg") == 1 and "\u22122.6%" in row and "&lt;script&gt;" in row
+    assert "of-neg" in webhtml.tiles([webhtml.Tile("Average CLV", "-1.2%", negative=True)])
+    assert "of-neg" not in webhtml.tiles([webhtml.Tile("ROI", "-5.0%")])  # only when flagged

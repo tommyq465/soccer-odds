@@ -122,19 +122,24 @@ gitignored `secrets.toml`; never in `.env`, the repo or GitHub Actions.
 
 ## Design notes
 
-- Black, grey and white dark theme (`.streamlit/config.toml`, redesigned 2026-11-30): page #0E0E0E, cards
-  #141414 with 1px #262626 borders and 12px corners, text #FFFFFF / #D4D4D4, labels #A3A3A3 (lowest
-  rendered text contrast 6.97:1). One stylesheet, `app/static/site.css`, inlined by `webui.styles()`;
+- Midnight and lime palette (`.streamlit/config.toml` and `site.css`, 2026-11-30): page #0B0F14, cards and
+  sidebar #141A21 with 1px #26303B borders and 12px corners, text #F5F7FA / #C9D1DB, muted #9AA4B2
+  (6.9:1 on a card). Accent #C6F432 (with #0B0F14 text on it) only for value-bet chips, the main button,
+  the selected page and odds toggle, links and the "our fair odds" chart line; league tabs and other
+  selected controls stay white. Meaning colors, used only for their meaning: #FF6B6B for losses and
+  negative edge / CLV, #F5B13D for the held tag. Lowest rendered text contrast 5.79:1. One stylesheet, `app/static/site.css`, inlined by `webui.styles()`;
   it must contain no `<` (Streamlit's sanitizer drops the whole style block; tested). Centered max width
   1120px, 8px spacing grid, type scale 12/14/16/20/28/36px, tabular numbers, small uppercase labels.
 - Inline `<svg>` is stripped by Streamlit's sanitizer, so the Home pitch and step icons are URL-encoded
   SVG data URIs in `site.css` (no extra request).
 - Font: Inter (variable woff2, SIL Open Font License) served from `app/static/` via
   `server.enableStaticServing` and `[[theme.fontFaces]]`, so the browser contacts no third party.
-- Nothing depends on color: a value bet is a solid white chip with black text, a held bet an outlined chip.
-- Charts share one Altair theme (`webui.chart_theme`, used through `webui.chart`): thin marks, #262626
+- Nothing depends on color alone: a value bet is a solid lime chip tagged "value bet", a held bet an amber
+  outlined chip tagged "held", and negative numbers keep their minus sign.
+- Charts share one Altair theme (`webui.chart_theme`, used through `webui.chart`): thin marks, #26303B
   gridlines, no frame, Inter labels, legend below. The line-movement chart draws the best price as a
-  white line, our fair odds dashed, and each other book as a grey shade plus a dash pattern.
+  white line, our fair odds as a dashed lime line, and each other book as a grey shade plus a dash
+  pattern.
 - Custom HTML only where Streamlit has no element for it (cards, chips, tiles, labeled lines, footer);
   all of it comes from `app/webhtml.py`, which escapes every value (team, player and book names, scraped
   reasons, agent sentences) and links only http(s) URLs. The footer is full-contrast HTML.

@@ -1,17 +1,26 @@
 /* Soccer Fair Odds: the one stylesheet (inlined by webui.styles(); fonts in this folder).
-   Black, grey and white only. Contrast on the darkest surface used (#0E0E0E page, #141414 card):
-   text #FFFFFF 18.9:1, --text-2 #D4D4D4 13.0:1, --muted #A3A3A3 7.4:1 (all >= 4.5:1).
+   Midnight and lime. Contrast on the lightest surface text sits on (card hover #1A222B):
+   text #F5F7FA 15.0:1, --text-2 #C9D1DB 10.4:1, --muted #9AA4B2 6.4:1, --accent #C6F432 12.5:1,
+   --loss #FF6B6B 5.8:1, --held #F5B13D 8.6:1; --ink #0B0F14 on the accent 15.0:1 (all >= 4.5:1).
+   The accent marks only: value-bet chips, the main button, selected controls, links and the
+   "our fair odds" chart line. --loss only losses and negative edge / CLV; --held only the held
+   tag.
    Spacing on an 8px grid; type scale 12 / 14 / 16 / 20 / 28 / 36 px. */
 
 :root {
-  --bg: #0E0E0E;
-  --card: #141414;
-  --card-hover: #191919;
-  --line: #262626;
-  --line-strong: #3A3A3A;
-  --text: #FFFFFF;
-  --text-2: #D4D4D4;
-  --muted: #A3A3A3;
+  --bg: #0B0F14;
+  --card: #141A21;
+  --card-hover: #1A222B;
+  --line: #26303B;
+  --line-strong: #33404D;
+  --text: #F5F7FA;
+  --text-2: #C9D1DB;
+  --muted: #9AA4B2;
+  --accent: #C6F432;
+  --accent-hover: #B5E21F;
+  --ink: #0B0F14;
+  --loss: #FF6B6B;
+  --held: #F5B13D;
   --radius: 12px;
   --radius-sm: 8px;
   --s1: 8px; --s2: 16px; --s3: 24px; --s4: 32px; --s5: 40px; --s6: 48px;
@@ -22,7 +31,7 @@
   max-width: 1120px;
   padding: 96px var(--s3) var(--s6);  /* clears Streamlit's fixed 60px top bar */
 }
-[data-testid="stHeader"] { background: rgba(14, 14, 14, 0.92); backdrop-filter: blur(8px);
+[data-testid="stHeader"] { background: rgba(11, 15, 20, 0.92); backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--line); }
 [data-testid="stDecoration"] { display: none; }
 hr { display: none; }  /* no stray dividers */
@@ -88,11 +97,14 @@ hr { display: none; }  /* no stray dividers */
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .of-chip-best { margin-top: 4px; }
 .of-chip-best .of-num { color: var(--text-2); font-weight: 600; }
-/* value bet: solid white chip, black text (21:1) */
-.of-chip.is-value { background: #FFFFFF; border-color: #FFFFFF; }
-.of-chip.is-value * { color: #000000 !important; }
-/* held: outlined */
-.of-chip.is-held { border: 1.5px solid var(--text-2); }
+/* value bet: solid accent chip, ink text (15.0:1) */
+.of-chip.is-value { background: var(--accent); border-color: var(--accent); }
+.of-chip.is-value * { color: var(--ink) !important; }
+/* held: outlined in the held color, which also colors its tag */
+.of-chip.is-held { border: 1.5px solid var(--held); }
+.of-chip.is-held .of-chip-tag { color: var(--held); }
+/* meaning color: losses and negative edge / CLV */
+.of-neg { color: var(--loss) !important; }
 
 /* expander inside a card */
 [class*="st-key-mc_"] [data-testid="stExpander"] details { border: none; border-top: 1px solid
@@ -129,8 +141,8 @@ hr { display: none; }  /* no stray dividers */
 .of-lines .of-label { padding-top: 2px; }
 .of-line-v { color: var(--text-2); }
 .of-src { color: var(--muted); }
-.of-src a, .of-foot a, .of-article a { color: var(--text); text-decoration: underline;
-  text-underline-offset: 2px; }
+.of-src a, .of-foot a, .of-article a, .st-key-of_article a { color: var(--accent);
+  text-decoration: underline; text-underline-offset: 2px; }
 
 /* --- Streamlit widgets --------------------------------------------------------------------- */
 [data-testid="stTabs"] [role="tablist"] { gap: var(--s3); border-bottom: 1px solid var(--line); }
@@ -138,9 +150,24 @@ hr { display: none; }  /* no stray dividers */
 [data-testid="stTabs"] [role="tab"] p { font-size: 14px; font-weight: 600; color: var(--muted); }
 [data-testid="stTabs"] [role="tab"][aria-selected="true"] p { color: var(--text); }
 [data-testid="stTabs"] [data-baseweb="tab-border"] { display: none; }
+/* the accent is kept for the listed places, so the selected league tab and the line-movement
+   outcome radio are white, not lime (Streamlit would use the primary color) */
+[data-testid="stTab"][aria-selected="true"], [data-testid="stTab"][aria-selected="true"] p {
+  color: var(--text) !important; }
+[role="tablist"] .react-aria-SelectionIndicator { background-color: var(--text) !important;
+  border-color: var(--text) !important; }
+[data-testid="stRadioOption"][data-selected="true"] > div > div:first-child {
+  background-color: var(--text) !important; border-color: var(--text) !important; }
+
+/* selected page in the top bar: lime, ink text (15.0:1) */
+/* (the phone menu uses the sidebar's links) */
+a[data-testid="stTopNavLink"][aria-current], a[data-testid="stSidebarNavLink"][aria-current] {
+  background-color: var(--accent) !important; }
+a[data-testid="stTopNavLink"][aria-current] *, a[data-testid="stSidebarNavLink"][aria-current] * {
+  color: var(--ink) !important; }
 [data-testid="stDataFrame"] { border: 1px solid var(--line); border-radius: var(--radius-sm); }
 /* captions: Streamlit fades them to 60%, which would put grey text under 4.5:1; full opacity,
-   #A3A3A3 is 7.3:1 on a card */
+   #9AA4B2 is 6.9:1 on a card */
 [data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] * {
   color: var(--muted) !important; opacity: 1 !important; }
 [data-testid="stVegaLiteChart"] { background: transparent; }
@@ -210,16 +237,17 @@ a.of-kick:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
   background: var(--card-hover); }
 .st-key-of_cta [data-testid="stPageLink"] a p { font-size: 14px; font-weight: 600;
   color: var(--text); }
-.st-key-of_cta_main [data-testid="stPageLink"] a { background: #FFFFFF;
-  border-color: #FFFFFF; }
-.st-key-of_cta_main [data-testid="stPageLink"] a:hover { background: #E5E5E5; }
+.st-key-of_cta_main [data-testid="stPageLink"] a { background: var(--accent);
+  border-color: var(--accent); }
+.st-key-of_cta_main [data-testid="stPageLink"] a:hover { background: var(--accent-hover);
+  border-color: var(--accent-hover); }
 .st-key-of_cta_main [data-testid="stPageLink"] a p,
-.st-key-of_cta_main [data-testid="stPageLink"] a span { color: #000000; }
+.st-key-of_cta_main [data-testid="stPageLink"] a span { color: var(--ink); }
 
 /* pitch and step icons: SVG as URL-encoded data URIs (inline svg is stripped by
    Streamlit's sanitizer; encoding also keeps this file free of angle brackets).
-   Pitch lines #333333 on the #141414 card: decoration only. */
-.of-pitch { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1050 680' fill='none' stroke='%23333333' stroke-width='2'%3E%3Crect x='1' y='1' width='1048' height='678' rx='4'/%3E%3Cline x1='525' y1='1' x2='525' y2='679'/%3E%3Ccircle cx='525' cy='340' r='91.5'/%3E%3Ccircle cx='525' cy='340' r='3' fill='%23333333'/%3E%3Crect x='1' y='138.5' width='165' height='403'/%3E%3Crect x='884' y='138.5' width='165' height='403'/%3E%3Crect x='1' y='248.5' width='55' height='183'/%3E%3Crect x='994' y='248.5' width='55' height='183'/%3E%3Ccircle cx='110' cy='340' r='3' fill='%23333333'/%3E%3Ccircle cx='940' cy='340' r='3' fill='%23333333'/%3E%3Cpath d='M166 267 A91.5 91.5 0 0 1 166 413'/%3E%3Cpath d='M884 267 A91.5 91.5 0 0 0 884 413'/%3E%3C/svg%3E") center / contain no-repeat; }
+   Pitch lines #26303B on the #141A21 card: decoration only. */
+.of-pitch { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1050 680' fill='none' stroke='%2326303B' stroke-width='2'%3E%3Crect x='1' y='1' width='1048' height='678' rx='4'/%3E%3Cline x1='525' y1='1' x2='525' y2='679'/%3E%3Ccircle cx='525' cy='340' r='91.5'/%3E%3Ccircle cx='525' cy='340' r='3' fill='%2326303B'/%3E%3Crect x='1' y='138.5' width='165' height='403'/%3E%3Crect x='884' y='138.5' width='165' height='403'/%3E%3Crect x='1' y='248.5' width='55' height='183'/%3E%3Crect x='994' y='248.5' width='55' height='183'/%3E%3Ccircle cx='110' cy='340' r='3' fill='%2326303B'/%3E%3Ccircle cx='940' cy='340' r='3' fill='%2326303B'/%3E%3Cpath d='M166 267 A91.5 91.5 0 0 1 166 413'/%3E%3Cpath d='M884 267 A91.5 91.5 0 0 0 884 413'/%3E%3C/svg%3E") center / contain no-repeat; }
 .of-icon { display: inline-block; width: 20px; height: 20px;
   background-color: currentColor; -webkit-mask: var(--icon) center / contain no-repeat;
   mask: var(--icon) center / contain no-repeat; }

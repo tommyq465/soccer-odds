@@ -41,14 +41,17 @@ class Tile:
     value: str
     help: str | None = None
     sub: str | None = None  # small line under the value
+    negative: bool = False  # a negative edge / CLV: value in the loss color
 
 
 def tiles(items: list[Tile]) -> str:
     cells = []
     for t in items:
         sub = f'<div class="of-tile-sub">{esc(t.sub)}</div>' if t.sub else ""
+        neg = " of-neg" if t.negative else ""
         cells.append(f'<div class="of-tile"><div class="of-label"{_tip(t.help)}>'
-                     f'{esc(t.label)}</div><div class="of-tile-v">{num(t.value)}</div>{sub}</div>')
+                     f'{esc(t.label)}</div><div class="of-tile-v{neg}">{num(t.value)}</div>'
+                     f"{sub}</div>")
     return f'<div class="of-tiles">{"".join(cells)}</div>'
 
 
@@ -145,6 +148,19 @@ def lines(rows: list[tuple[str, str, list[tuple[str, str | None]], str | None]])
         cells.append(f'<div class="of-label"{_tip(tip)}>{esc(label)}</div>'
                      f'<div class="of-line-v">{val}</div>')
     return f'<div class="of-lines">{"".join(cells)}</div>'
+
+
+def signed(text: str) -> str:
+    """A signed number (edge, CLV) with a true minus; negative ones in the loss color."""
+    neg = str(text).startswith("-")
+    return f'<span class="of-num{" of-neg" if neg else ""}">{num(text)}</span>'
+
+
+def edge_row(label: str, parts: list[tuple[str, str]], help_text: str | None = None) -> str:
+    """One labeled line of (name, signed value) parts, e.g. the three outcome edges."""
+    val = " · ".join(f"{esc(n)} {signed(v)}" for n, v in parts)
+    return (f'<div class="of-lines"><div class="of-label"{_tip(help_text)}>{esc(label)}</div>'
+            f'<div class="of-line-v">{val}</div></div>')
 
 
 def items(rows: list[tuple[str, list[tuple[str, str | None]]]]) -> str:

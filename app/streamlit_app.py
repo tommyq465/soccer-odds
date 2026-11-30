@@ -2,59 +2,69 @@
 
 Reads only our database (CLAUDE.md), through a read-only role; no external API calls. The
 database URL comes from Streamlit secrets (`[database] url`); docs/site.md has the setup.
+
+This entry point only builds the navigation and the chrome (styles, footer). Each page imports
+its own modules (database reads, oddsmaker) when it runs, and a page that fails shows an error
+box instead of taking the other pages down.
 """
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
 from pathlib import Path
 
 APP_DIR = Path(__file__).resolve().parent
 ROOT = APP_DIR.parent
-for p in (APP_DIR, ROOT / "src"):  # the oddsmaker package is imported from the checkout
-    if str(p) not in sys.path:
-        sys.path.insert(0, str(p))
+SRC = ROOT / "src"
+# Our code comes from this checkout, first on the path even if some other copy of oddsmaker is
+# installed: app/requirements.txt deliberately does not install the package (docs/site.md).
+for p in (SRC, APP_DIR):
+    while str(p) in sys.path:
+        sys.path.remove(str(p))
+    sys.path.insert(0, str(p))
 os.environ.setdefault("ODDSMAKER_HOME", str(ROOT))  # config/ is read from this checkout
+
+# Streamlit keeps imported modules in memory for the life of the server, and its reloader only
+# drops modules inside app/ (and only while someone is viewing). After a deploy the site kept
+# running the old oddsmaker package from src/ (2026-11-30: ImportError MyBet; earlier the same
+# day AttributeError webhtml.hero). freshness.refresh drops every module loaded from app/ or
+# src/oddsmaker whenever any .py file there changed. It is itself re-imported on every run, so
+# the guard can never be the stale part.
+sys.modules.pop("freshness", None)
+import freshness  # noqa: E402
+
+freshness.refresh((APP_DIR, SRC / "oddsmaker"))
 
 import streamlit as st  # noqa: E402
 
-# Streamlit keeps imported modules in memory, and its file watcher only notices changes while a
-# browser session is open. A deploy that updates the checkout with nobody viewing (Community
-# Cloud after a push) would leave old copies of our modules running against new page scripts
-# (2026-11-30: AttributeError webhtml.hero). So on every run, if any of our own modules changed
-# on disk since it was imported, import all of them fresh (together: they import each other).
-OWN_MODULES = ("webhtml", "webdata", "webui", "betstore")
-# read before importing, so an edit landing during the import is still seen as newer next run
-_mtimes = {n: os.path.getmtime(APP_DIR / f"{n}.py") for n in OWN_MODULES}
-if any(n in sys.modules and getattr(sys.modules[n], "_loaded_mtime", None) != _mtimes[n]
-       for n in OWN_MODULES):
-    for n in OWN_MODULES:
-        sys.modules.pop(n, None)
+import webchrome  # noqa: E402  (Streamlit and webhtml only: no database, no oddsmaker)
 
-import betstore  # noqa: E402, F401  (My bets page; listed so it reloads too)
-import webui  # noqa: E402
-
-for _n in OWN_MODULES:
-    _m = sys.modules[_n]
-    if not hasattr(_m, "_loaded_mtime"):
-        _m._loaded_mtime = _mtimes[_n]
+log = logging.getLogger("oddsmaker.site")
 
 st.set_page_config(page_title="Soccer Fair Odds", page_icon=":material/sports_soccer:",
                    layout="wide", initial_sidebar_state="collapsed")
 
+VIEWS = APP_DIR / "views"
 pages = [
-    st.Page(APP_DIR / "views" / "home.py", title="Home", icon=":material/home:", default=True),
-    st.Page(APP_DIR / "views" / "value_bets.py", title="Value bets", icon=":material/paid:"),
-    st.Page(APP_DIR / "views" / "matches.py", title="Matches", icon=":material/sports_soccer:"),
-    st.Page(APP_DIR / "views" / "track_record.py", title="Track record",
-            icon=":material/monitoring:"),
-    st.Page(APP_DIR / "views" / "my_bets.py", title="My bets", icon=":material/receipt_long:"),
-    st.Page(APP_DIR / "views" / "how_it_works.py", title="How it works",
-            icon=":material/help:"),
+    st.Page(VIEWS / "home.py", title="Home", icon=":material/home:", default=True),
+    st.Page(VIEWS / "value_bets.py", title="Value bets", icon=":material/paid:"),
+    st.Page(VIEWS / "matches.py", title="Matches", icon=":material/sports_soccer:"),
+    st.Page(VIEWS / "track_record.py", title="Track record", icon=":material/monitoring:"),
+    st.Page(VIEWS / "my_bets.py", title="My bets", icon=":material/receipt_long:"),
+    st.Page(VIEWS / "how_it_works.py", title="How it works", icon=":material/help:"),
 ]
 # Page links in Streamlit's top bar (a menu on phones); each page's header holds the odds toggle
 page = st.navigation(pages, position="top")
-webui.styles()
-page.run()
-webui.footer()
+webchrome.begin_run()
+webchrome.styles()
+try:
+    page.run()
+except Exception:  # st.stop / st.rerun are BaseExceptions and pass through untouched
+    # The traceback goes to the server log only (it could name the database host); visitors
+    # get a plain message and can still use the other pages.
+    log.exception("page %s failed", page.title)
+    webchrome.page_failed()
+finally:
+    webchrome.footer()  # no-op when webchrome.stop() already drew it

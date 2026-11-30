@@ -1,4 +1,4 @@
-/* Soccer Fair Odds: the one stylesheet (inlined by webui.styles(); fonts in this folder).
+/* Soccer Fair Odds: the one stylesheet (inlined by webchrome.styles(); fonts in this folder).
    Midnight and lime. Contrast on the lightest surface text sits on (card hover #1A222B):
    text #F5F7FA 15.0:1, --text-2 #C9D1DB 10.4:1, --muted #9AA4B2 6.4:1, --accent #C6F432 12.5:1,
    --loss #FF6B6B 5.8:1, --held #F5B13D 8.6:1; --ink #0B0F14 on the accent 15.0:1 (all >= 4.5:1).

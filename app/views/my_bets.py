@@ -15,6 +15,7 @@ import streamlit as st
 from sqlalchemy.exc import SQLAlchemyError
 
 import betstore
+import webchrome
 import webdata
 import webhtml
 import webui
@@ -42,17 +43,11 @@ tz = viewer_zone()
 tz_name = datetime.now(tz).tzname() or "UTC"
 
 
-def stop() -> None:
-    """End the page early. st.stop() also skips streamlit_app's footer, so draw it here."""
-    webui.footer()
-    st.stop()
-
-
 eng = webui.bets_engine()
 if eng is None:
     st.html(webhtml.empty("Bet logging is not set up",
                           "The site has no bets database role configured yet (docs/site.md)."))
-    stop()
+    webchrome.stop()
 
 
 # The whole page (summary, log, forms) is behind the passphrase (owner decision 2026-11-30):
@@ -78,7 +73,7 @@ def unlock() -> bool:
 
 
 if not unlock():
-    stop()
+    webchrome.stop()
 
 if flash := st.session_state.pop(FLASH_KEY, None):
     st.success(flash)
@@ -88,7 +83,7 @@ try:
 except SQLAlchemyError as exc:
     st.error("Could not read the bets table "
              f"({type(exc).__name__}; check the bets_writer role in docs/site.md).")
-    stop()
+    webchrome.stop()
 now = datetime.now(UTC)
 ids = tuple(sorted({int(i) for i in raw["match_id"]}))
 ctx = webui.bet_context(ids)

@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import os
 from datetime import UTC, datetime
-from pathlib import Path
 
 import altair as alt
 import pandas as pd
 import streamlit as st
 from sqlalchemy import Engine, create_engine
 
+import webchrome
 import webdata
 import webhtml
 from oddsmaker.config import LEAGUES, normalize_database_url
@@ -39,7 +39,7 @@ def engine() -> Engine:
     url = _database_url()
     if not url:
         st.error("The database is not configured (no `[database] url` in Streamlit secrets).")
-        st.stop()
+        webchrome.stop()
     url = normalize_database_url(url)
     if url.startswith("postgresql+psycopg"):
         eng = create_engine(url, pool_size=2, max_overflow=2, pool_pre_ping=True,
@@ -189,13 +189,9 @@ def league_name(code: str) -> str:
 
 ODDS_KEY = "odds_fmt"
 FORMATS = ("American", "Decimal")
-CSS_PATH = Path(__file__).resolve().parent / "static" / "site.css"
 
 
-def styles() -> None:
-    """The one stylesheet (app/static/site.css); st.html inlines a .css file as a <style>
-    block, so it costs no extra request."""
-    st.html(CSS_PATH)
+styles = webchrome.styles  # the entry point draws these; kept here for pages
 
 
 def fmt() -> str:
@@ -274,6 +270,4 @@ def chart(c) -> None:
     st.altair_chart(c, width="stretch", theme=None)
 
 
-def footer() -> None:
-    # Full contrast (not a faded caption): #9AA4B2 on #0B0F14 is 7.6:1, the link is lime (15.0:1).
-    st.html(webhtml.FOOTER)
+footer = webchrome.footer

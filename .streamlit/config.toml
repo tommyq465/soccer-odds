@@ -9,7 +9,7 @@ toolbarMode = "minimal"
 gatherUsageStats = false
 
 [server]
-# Serves app/static/ at /app/static/ (the Inter font); the stylesheet there is inlined by webui.styles()
+# Serves app/static/ at /app/static/ (the Inter font); the stylesheet there is inlined by webchrome.styles()
 enableStaticServing = true
 
 # Midnight and lime (dark theme, 2026-11-30). Contrast: text #F5F7FA 17.9:1 on the page #0B0F14 and

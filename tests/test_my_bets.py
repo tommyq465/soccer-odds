@@ -10,6 +10,7 @@ import pytest
 
 import betstore
 import webdata
+from check_pages import page_problems
 from oddsmaker.db.models import Match, OddsSnapshot, Prediction, Team
 from oddsmaker.db.schema import create_all
 from oddsmaker.db.session import get_engine, session_scope
@@ -302,6 +303,7 @@ def test_page_is_locked_then_logs_and_deletes_a_bet(tmp_path, monkeypatch):
     at.run()
     at.switch_page("views/my_bets.py").run()
     assert not at.exception
+    assert not page_problems(at)
 
     def page_text() -> str:
         return " ".join(str(h.proto.body) for h in at.get("html"))
@@ -317,6 +319,7 @@ def test_page_is_locked_then_logs_and_deletes_a_bet(tmp_path, monkeypatch):
     at.text_input[0].input("letmein-long-enough")
     at.button[0].click().run()
     assert not at.exception
+    assert not page_problems(at)
     assert "Total staked" in page_text() and len(at.dataframe) == 3  # 2 breakdowns + the log
     form_match = next(sb for sb in at.selectbox if sb.label == "Match")
     form_match.select(1)  # the form's widgets are submitted together with its button
@@ -324,6 +327,7 @@ def test_page_is_locked_then_logs_and_deletes_a_bet(tmp_path, monkeypatch):
     next(n for n in at.number_input if n.label == "Stake ($)").set_value(25.0)
     next(b for b in at.button if b.label == "Log bet").click().run()
     assert not at.exception, at.exception
+    assert not page_problems(at)
     bets = betstore.list_bets(eng, betstore.OWNER)
     bets = bets[bets["id"] != earlier]
     assert len(bets) == 1 and bets.iloc[0]["price"] == pytest.approx(2.5)
@@ -338,4 +342,5 @@ def test_page_is_locked_then_logs_and_deletes_a_bet(tmp_path, monkeypatch):
     next(c for c in at.checkbox if c.label == "Yes, delete this bet").check()
     next(b for b in at.button if b.label == "Delete bet").click().run()
     assert not at.exception
+    assert not page_problems(at)
     assert betstore.list_bets(eng, betstore.OWNER)["id"].tolist() == [earlier]

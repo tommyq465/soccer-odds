@@ -261,6 +261,7 @@ def test_every_page_renders_with_footer(tmp_path, monkeypatch):
                  "views/track_record.py", "views/my_bets.py", "views/how_it_works.py"):
         at.switch_page(page).run()
         assert not at.exception, (page, at.exception)
+        assert not at.error, (page, [e.value for e in at.error])  # caught page errors
         # full-contrast HTML footer (st.html)
         footer = " ".join(str(h.proto.body) for h in at.get("html"))
         assert "1-800-GAMBLER" in footer and "21+" in footer

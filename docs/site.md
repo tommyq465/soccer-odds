@@ -25,13 +25,35 @@ every page: 21+, 1-800-GAMBLER, "For information only, not betting advice", and 
 provided by the Football-Data.org API." (football-data.org terms). Each page has at most one
 sentence of intro; longer explanations are tooltips or on How it works.
 
-Files: `app/webdata.py` (all queries, no Streamlit, tested in `tests/test_site.py`),
-`app/webui.py` (engine, caching, formatting, page header, chart theme, footer),
+Files: `app/streamlit_app.py` (entry point: navigation and chrome only; each page imports its own
+modules when it runs, and a page that fails shows an error box while the other pages keep working),
+`app/webchrome.py` (stylesheet, footer, the page-failed box and `stop()`; imports only Streamlit and
+`webhtml`), `app/freshness.py` (the reload guard, below), `app/webdata.py` (all queries, no Streamlit,
+tested in `tests/test_site.py`),
+`app/webui.py` (engine, caching, formatting, page header, chart theme),
 `app/webhtml.py` (every custom HTML snippet; escapes all text itself, tested), `app/views/*.py` (pages),
 `app/static/` (`site.css`, the one stylesheet, and the Inter font with its licence),
 `app/requirements.txt` (slim dependency list Streamlit Cloud installs),
 `.streamlit/config.toml` (hides error details and the developer menu from visitors), `app/check_readonly.py`,
-`app/betstore.py` (the My bets writes, every statement filtered by viewer) and `app/check_bets_role.py`.
+`app/betstore.py` (the My bets writes, every statement filtered by viewer), `app/check_bets_role.py`
+and `app/check_pages.py` (CI).
+
+**How the live site stays on the code on `main`** (2026-11-30 outage: ImportError `MyBet`, every
+page down):
+- `app/requirements.txt` does not install `oddsmaker`; the site imports it from the checkout
+  (`src/` is put first on `sys.path`). Streamlit Cloud uses only the dependency file next to the
+  entry point, so the root `pyproject.toml` is never installed there. A push updates the checkout,
+  and with it the package.
+- Streamlit keeps imported modules in memory for the life of the server and its own reloader only
+  drops modules inside `app/` (and only while someone is viewing), so after a push the old
+  `oddsmaker` stayed loaded. `app/freshness.py` fingerprints every `.py` file under `app/` and
+  `src/oddsmaker` on each run and, when anything changed, drops all of those modules so they are
+  read from disk again. It is re-imported on every run itself. No reboot is needed after a push.
+- CI job `site` (`.github/workflows/ci.yml`): a clean Python 3.12 with only `app/requirements.txt`
+  runs every page from the committed code (`python app/check_pages.py`). A red check means the
+  push would break the live site.
+- Pages end early with `webchrome.stop()`, never `st.stop()`: Streamlit drops anything drawn after
+  `st.stop()`, so this draws the footer first.
 
 ## 1. Create the read-only database role (you, once)
 
@@ -213,7 +235,7 @@ Per-viewer bets can be added later without a schema change.
   (6.9:1 on a card). Accent #C6F432 (with #0B0F14 text on it) only for value-bet chips, the main button,
   the selected page and odds toggle, links and the "our fair odds" chart line; league tabs and other
   selected controls stay white. Meaning colors, used only for their meaning: #FF6B6B for losses and
-  negative edge / CLV, #F5B13D for the held tag. Lowest rendered text contrast 5.79:1. One stylesheet, `app/static/site.css`, inlined by `webui.styles()`;
+  negative edge / CLV, #F5B13D for the held tag. Lowest rendered text contrast 5.79:1. One stylesheet, `app/static/site.css`, inlined by `webchrome.styles()`;
   it must contain no `<` (Streamlit's sanitizer drops the whole style block; tested). Centered max width
   1120px, 8px spacing grid, type scale 12/14/16/20/28/36px, tabular numbers, small uppercase labels.
 - Inline `<svg>` is stripped by Streamlit's sanitizer, so the Home pitch and step icons are URL-encoded

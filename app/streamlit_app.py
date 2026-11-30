@@ -24,7 +24,7 @@ import streamlit as st  # noqa: E402
 # Cloud after a push) would leave old copies of our modules running against new page scripts
 # (2026-11-30: AttributeError webhtml.hero). So on every run, if any of our own modules changed
 # on disk since it was imported, import all of them fresh (together: they import each other).
-OWN_MODULES = ("webhtml", "webdata", "webui")
+OWN_MODULES = ("webhtml", "webdata", "webui", "betstore")
 # read before importing, so an edit landing during the import is still seen as newer next run
 _mtimes = {n: os.path.getmtime(APP_DIR / f"{n}.py") for n in OWN_MODULES}
 if any(n in sys.modules and getattr(sys.modules[n], "_loaded_mtime", None) != _mtimes[n]
@@ -32,6 +32,7 @@ if any(n in sys.modules and getattr(sys.modules[n], "_loaded_mtime", None) != _m
     for n in OWN_MODULES:
         sys.modules.pop(n, None)
 
+import betstore  # noqa: E402, F401  (My bets page; listed so it reloads too)
 import webui  # noqa: E402
 
 for _n in OWN_MODULES:
@@ -48,6 +49,7 @@ pages = [
     st.Page(APP_DIR / "views" / "matches.py", title="Matches", icon=":material/sports_soccer:"),
     st.Page(APP_DIR / "views" / "track_record.py", title="Track record",
             icon=":material/monitoring:"),
+    st.Page(APP_DIR / "views" / "my_bets.py", title="My bets", icon=":material/receipt_long:"),
     st.Page(APP_DIR / "views" / "how_it_works.py", title="How it works",
             icon=":material/help:"),
 ]

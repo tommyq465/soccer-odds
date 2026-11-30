@@ -49,6 +49,63 @@ def engine() -> Engine:
     return create_engine(url)
 
 
+# --- My bets: the one table the site writes, through its own role (docs/site.md) -----------
+# Local preview only (never on Community Cloud, where both come from the app's secrets):
+LOCAL_BETS_URL_ENV = "ODDSMAKER_SITE_BETS_URL"
+LOCAL_BETS_PASSPHRASE_ENV = "ODDSMAKER_SITE_BETS_PASSPHRASE"
+
+
+def _secret(section: str, key: str) -> str | None:
+    try:
+        return st.secrets[section][key] or None
+    except (KeyError, FileNotFoundError, st.errors.StreamlitSecretNotFoundError):
+        return None
+
+
+@st.cache_resource
+def bets_engine() -> Engine | None:
+    """The engine of the bets_writer role (`[bets_database] url`), which can read and write
+    only my_bets; None when not configured. Unlike engine(), its transactions may write."""
+    url = _secret("bets_database", "url") or os.environ.get(LOCAL_BETS_URL_ENV)
+    if not url:
+        return None
+    try:
+        url = normalize_database_url(url)
+        if url.startswith("postgresql+psycopg"):
+            return create_engine(url, pool_size=1, max_overflow=1, pool_pre_ping=True,
+                                 pool_recycle=300,
+                                 connect_args={"prepare_threshold": None,
+                                               "connect_timeout": 10})
+        return create_engine(url)
+    except Exception as exc:  # a malformed URL: report the kind only, never the URL text
+        raise RuntimeError(f"bad [bets_database] url ({type(exc).__name__})") from None
+
+
+MIN_PASSPHRASE = 16  # shorter passphrases are refused: the page is reachable by every viewer
+
+
+def bets_passphrase() -> str | None:
+    """The passphrase that unlocks logging, editing and deleting bets (`[bets] passphrase`);
+    None when missing or shorter than MIN_PASSPHRASE characters (the page then says so)."""
+    p = _secret("bets", "passphrase") or os.environ.get(LOCAL_BETS_PASSPHRASE_ENV)
+    return p if p and len(p) >= MIN_PASSPHRASE else None
+
+
+@st.cache_data(ttl=CACHE_TTL, show_spinner="Loading your bets...")
+def bet_context(match_ids: tuple[int, ...]) -> webdata.BetContext:
+    return webdata.load_bet_context(engine(), match_ids)
+
+
+@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
+def bet_choices(include: tuple[int, ...]) -> pd.DataFrame:
+    return webdata.load_bet_choices(engine(), datetime.now(UTC), include)
+
+
+@st.cache_data(ttl=3600)
+def devig_method() -> str:
+    return str(load_pricing_params().devig)
+
+
 @st.cache_data(ttl=CACHE_TTL, show_spinner="Loading prices...")
 def board() -> webdata.Board:
     return webdata.load_board(engine(), datetime.now(UTC))

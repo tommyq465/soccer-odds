@@ -283,6 +283,36 @@ class PickExplanation(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
+class MyBet(Base):
+    """A bet the site's owner actually placed, logged on the site's "My bets" page.
+
+    The one table the website writes (exception approved 2026-11-30, docs/site.md), through
+    its own database role that can touch nothing else. Edits and deletes are allowed (this is
+    the owner's log, not model history). Only the inputs are stored; fair odds, edge, CLV,
+    result and profit are worked out from the database when the page loads
+    (pricing/my_bets.py). ``viewer`` says whose bet it is: "owner" (one bettor, owner decision
+    2026-11-30), so per-viewer separation can be added later without a schema change.
+    """
+
+    __tablename__ = "my_bets"
+    __table_args__ = (
+        CheckConstraint("outcome IN ('H', 'D', 'A')", name="ck_my_bet_outcome"),
+        CheckConstraint("price > 1", name="ck_my_bet_price"),
+        CheckConstraint("stake > 0", name="ck_my_bet_stake"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    viewer: Mapped[str] = mapped_column(String(64), index=True)
+    match_id: Mapped[int] = mapped_column(ForeignKey("matches.id"), index=True)
+    outcome: Mapped[str] = mapped_column(String(1))
+    bookmaker: Mapped[str] = mapped_column(String(64))
+    price: Mapped[float] = mapped_column(Float)  # decimal odds the owner got
+    stake: Mapped[float] = mapped_column(Float)  # dollars
+    placed_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
 # --- run state (Phase 6, user-approved 2026-11-27) ----------------------------------------------
 # GitHub Actions runners start empty, so usage logs and small run markers live in the database.
 

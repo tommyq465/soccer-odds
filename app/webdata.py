@@ -39,6 +39,7 @@ from oddsmaker.db.models import (
 )
 from oddsmaker.jobs.validate import DEFAULT_OVERROUND, OVERROUND_BOUNDS
 from oddsmaker.players import normalize_name, same_player
+from oddsmaker.pricing import my_bets
 
 OUTCOMES = ("H", "D", "A")
 SIDES = ("home", "draw", "away")
@@ -764,3 +765,103 @@ def _fair_calibration(fm: pd.DataFrame, fp: pd.DataFrame) -> tuple[pd.DataFrame,
     hg, ag = last["home_goals"].to_numpy(), last["away_goals"].to_numpy()
     y = np.stack([hg > ag, hg == ag, hg < ag], axis=1).astype(float)
     return calibration(p.ravel(), y.ravel()), len(last)
+
+
+# --- My bets (the owner's own bets; docs/site.md) --------------------------------------------
+
+BET_WINDOW_DAYS = 14  # the form offers matches kicking off from 14 days ago to 14 days ahead
+
+
+def load_bet_choices(engine: Engine, now: datetime, include: list[int] | tuple = (),
+                     days: int = BET_WINDOW_DAYS) -> pd.DataFrame:
+    """Matches a bet can be logged on: kickoff within ``days`` either side of now, plus the
+    matches in ``include`` (the bets already logged, so editing one keeps its match). Columns:
+    id, league, kickoff_utc, status, home, away, label."""
+    with engine.connect() as conn:
+        names = dict(conn.execute(select(Team.id, Team.name)).all())
+        cond = (Match.kickoff_utc >= now - timedelta(days=days)) & (
+            Match.kickoff_utc <= now + timedelta(days=days))
+        if include:
+            cond = cond | Match.id.in_([int(i) for i in include])
+        m = _frame(conn, select(Match.id, Match.league, Match.kickoff_utc, Match.status,
+                                Match.home_id, Match.away_id).where(cond)
+                   .order_by(Match.kickoff_utc, Match.id))
+    if m.empty:
+        return pd.DataFrame(columns=["id", "league", "kickoff_utc", "status", "home", "away",
+                                     "label"])
+    m["home"] = m["home_id"].map(names).fillna(m["home_id"])
+    m["away"] = m["away_id"].map(names).fillna(m["away_id"])
+    m["label"] = [f"{lg} · {pd.Timestamp(k):%a %d %b %H:%M} UTC · {h} vs {a}"
+                  for lg, k, h, a in zip(m["league"], m["kickoff_utc"], m["home"], m["away"],
+                                         strict=True)]
+    return m.drop(columns=["home_id", "away_id"])
+
+
+@dataclass
+class BetContext:
+    """What the My bets page needs from the read-only database for the logged bets' matches."""
+
+    matches: pd.DataFrame  # id, league, kickoff_utc, status, home_goals, away_goals, home, away
+    predictions: pd.DataFrame  # id, match_id, created_at, p_final_h/d/a
+    snapshots: pd.DataFrame  # sharp snapshots (Pinnacle, Kalshi) of those matches
+    sharp: str = "pinnacle"
+
+
+def load_bet_context(engine: Engine, match_ids: list[int] | tuple,
+                     root: Path = REPO_ROOT) -> BetContext:
+    sharp, _ = load_books(root)
+    ids = sorted({int(i) for i in match_ids})
+    with engine.connect() as conn:
+        names = dict(conn.execute(select(Team.id, Team.name)).all())
+        m = _frame(conn, select(Match.id, Match.league, Match.kickoff_utc, Match.status,
+                                Match.home_goals, Match.away_goals, Match.home_id,
+                                Match.away_id).where(Match.id.in_(ids)))
+        preds = _frame(conn, select(Prediction.id, Prediction.match_id, Prediction.created_at,
+                                    Prediction.p_final_h, Prediction.p_final_d,
+                                    Prediction.p_final_a).where(Prediction.match_id.in_(ids)))
+        snaps = _frame(conn, select(
+            OddsSnapshot.match_id, OddsSnapshot.source, OddsSnapshot.bookmaker,
+            OddsSnapshot.kind, OddsSnapshot.taken_at, OddsSnapshot.home, OddsSnapshot.draw,
+            OddsSnapshot.away, OddsSnapshot.spread_home, OddsSnapshot.spread_draw,
+            OddsSnapshot.spread_away).where(
+            OddsSnapshot.match_id.in_(ids),
+            ((OddsSnapshot.source == "odds_api") & (OddsSnapshot.bookmaker == sharp))
+            | (OddsSnapshot.source == "kalshi")))
+    if not m.empty:
+        m["home"] = m["home_id"].map(names).fillna(m["home_id"])
+        m["away"] = m["away_id"].map(names).fillna(m["away_id"])
+    return BetContext(m, preds, snaps, sharp)
+
+
+def evaluate_bets(bets: pd.DataFrame, ctx: BetContext, now: datetime,
+                  method: str) -> pd.DataFrame:
+    """The logged bets (id, match_id, outcome, bookmaker, price, stake, placed_at) with match,
+    league, pick, fair_p, edge, close_p, clv, result and profit added (pricing/my_bets.py)."""
+    cols = ["fair_p", "fair_at", "edge", "close_p", "close_source", "clv", "result", "profit"]
+    out = bets.copy()
+    if out.empty:
+        for c in (*cols, "league", "kickoff_utc", "match", "pick", "status"):
+            out[c] = pd.Series(dtype=object)
+        return out
+    matches = ctx.matches.set_index("id")
+    rows = []
+    for b in out.itertuples(index=False):
+        if b.match_id not in matches.index:  # cannot happen with the foreign key; be safe
+            rows.append(dict.fromkeys(cols))
+            continue
+        m = matches.loc[b.match_id]
+        preds = ctx.predictions[ctx.predictions["match_id"] == b.match_id]
+        snaps = ctx.snapshots[ctx.snapshots["match_id"] == b.match_id]
+        v = my_bets.evaluate(b.outcome, float(b.price), float(b.stake), b.placed_at, m.to_dict(),
+                     preds, snaps, now, ctx.sharp, method)
+        rows.append({c: getattr(v, c) for c in cols})
+    ev = pd.DataFrame(rows, columns=cols, index=out.index)
+    out = pd.concat([out, ev], axis=1)
+    info = out["match_id"].map(lambda i: matches.loc[i] if i in matches.index else None)
+    out["league"] = [r["league"] if r is not None else "?" for r in info]
+    out["kickoff_utc"] = [r["kickoff_utc"] if r is not None else pd.NaT for r in info]
+    out["status"] = [r["status"] if r is not None else None for r in info]
+    out["match"] = [f"{r['home']} vs {r['away']}" if r is not None else "?" for r in info]
+    out["pick"] = [("Draw" if o == "D" else f"{r['home' if o == 'H' else 'away']} to win")
+                   if r is not None else o for o, r in zip(out["outcome"], info, strict=True)]
+    return out

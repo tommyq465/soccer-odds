@@ -16,7 +16,9 @@ itself on a schedule and is shown on a simple website. This is a university Appl
 - **No look-ahead.** Features for a match use only data timestamped before its kickoff. Backtests are walk-forward.
   Closing odds are for evaluation and CLV only, never model inputs.
 - **Append-only history.** Never overwrite predictions or odds snapshots; store `created_at` and `model_version`.
-- **The website never calls external APIs.** It only reads our database.
+- **The website never calls external APIs.** It only reads our database. Exception (2026-11-30): it writes
+  to exactly one table, `my_bets` (the My bets page), through its own role `bets_writer` that can touch no
+  other table (`docs/site.md` section 5).
 - Prefer the stack below. Ask before adding a dependency outside it or changing the DB schema.
 
 ## Data sources (all free)
@@ -93,6 +95,9 @@ tests/  reports/  docs/  .github/workflows/
   p_model, nullable (NULL before 2026-11-28), display only, never inputs (approved 2026-11-28)
 - `picks(id, prediction_id, outcome, bookmaker, price, ev, stake_frac, sharp_source, sharp_taken_at, p_sharp,
   closing_price, clv, result)` (the sharp price that judged the pick)
+- `my_bets(id, viewer, match_id, outcome, bookmaker, price, stake, placed_at, created_at, updated_at)`: the
+  owner's own bets, the one table the site writes (approved 2026-11-30); edits and deletes allowed; viewer =
+  "owner" for now; fair odds, edge, CLV, result and profit are derived on read (`pricing/my_bets.py`), never stored
 - `pick_explanations(pick_id, sentence, model, created_at)` (append-only; weekly review's checked sentence per
   value bet, read by the site; approved 2026-11-28)
 - Run state (Phase 6, approved 2026-11-27): `llm_usage` (one row per LLM call; Groq daily budget),

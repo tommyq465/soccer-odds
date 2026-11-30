@@ -4,12 +4,18 @@ Streamlit app in `app/` (entry point `app/streamlit_app.py`), hosted free on Str
 Cloud. It reads only our Supabase database, through a read-only role, and makes no other network
 calls. Database reads are cached for 5 minutes (`webui.CACHE_TTL`).
 
+**Exception (owner decision, 2026-11-30): the site writes to exactly one table, `my_bets`**, from the
+My bets page, through its own role `bets_writer` that can read and write that table and nothing
+else (section 5). Every other page, and every other table, stays read-only through `site_reader`.
+The site still calls no external API.
+
 | Page | Shows |
 |---|---|
 | Home (default) | hero (site name, tagline, a faint pitch drawn in CSS), status strip (value bets now, matches priced in the next 7 days, finished matches tracked since the freeze, last updated), how it works in three steps with line icons, the next 4 kickoffs as compact cards with fair home/draw/away odds (each links to Matches), buttons to Value bets, Matches and Track record |
 | Value bets | status strip (value bets now, matches priced, last updated); each current, unheld value bet as a large card: league and kickoff, match, pick, best Indiana price and book, fair odds, edge, quarter-Kelly stake, age of the deciding sharp price, review-agent sentence |
 | Matches | league tabs over a two-column grid of match cards (one column on phones): league and kickoff, the two teams, and three outcome chips with our fair odds (large) and the best Indiana price and book (small). A value bet is a solid white chip, a held bet an outlined chip, an edge ≥ MIN_EV without a fresh enough sharp price a small "≥ 3%" text tag; the sharp source and age in the fair-odds tooltip, or under the teams when older than 2 h. Details expander: the edge of each outcome, "Why this price" as labeled lines (Market, Models, Form, Team news, Line movement; fixed template, `webdata.why_this_price`), every book's price, line movement, injuries as of kickoff (shown records only, credited), news holds, review-agent sentence |
 | Track record | picks made since the 2026-11-16 freeze (each match + outcome once): ROI flat and quarter-Kelly, average CLV with coverage, beat-the-close rate, calibration of picks and of all fair odds |
+| My bets | the owner's log of bets actually placed (one bettor, owner decision 2026-11-30: Streamlit does not tell the app who the viewer is without a separate sign-in setup, see below). Tiles: bets (pending, void), W–L, total staked, profit, ROI on settled stakes, average CLV with coverage; breakdowns by book and by league with sample sizes; the log with our fair odds when each bet was placed, edge, closing fair price, CLV, result and profit, all worked out from the database when the page loads (`pricing/my_bets.py`, nothing derived is stored). The whole page, reading included, is behind the passphrase in the app's secrets (`[bets] passphrase`, owner decision 2026-11-30); other viewers see only the passphrase box |
 | How it works | fair odds, Shin devig, edge, CLV, why w = 0, the three AI agents |
 
 Page links in Streamlit's top bar (a menu on phones). Each page header (`webui.header`) has the
@@ -24,7 +30,8 @@ Files: `app/webdata.py` (all queries, no Streamlit, tested in `tests/test_site.p
 `app/webhtml.py` (every custom HTML snippet; escapes all text itself, tested), `app/views/*.py` (pages),
 `app/static/` (`site.css`, the one stylesheet, and the Inter font with its licence),
 `app/requirements.txt` (slim dependency list Streamlit Cloud installs),
-`.streamlit/config.toml` (hides error details and the developer menu from visitors), `app/check_readonly.py`.
+`.streamlit/config.toml` (hides error details and the developer menu from visitors), `app/check_readonly.py`,
+`app/betstore.py` (the My bets writes, every statement filtered by viewer) and `app/check_bets_role.py`.
 
 ## 1. Create the read-only database role (you, once)
 
@@ -120,6 +127,85 @@ Notes: the free plan puts an app to sleep after a period without visitors; the n
 it (about 30 s). The site's database URL is only in Streamlit's secret store and your local
 gitignored `secrets.toml`; never in `.env`, the repo or GitHub Actions.
 
+## 5. My bets: the bets_writer role (you, once)
+
+The My bets page writes to one table, `my_bets`, through a second role that can read and write
+that table and nothing else. The site's `site_reader` role is not changed (and loses the SELECT it
+would get on `my_bets` by default).
+
+1. **Create the table.** With your `.env` `DATABASE_URL` (the jobs' admin URL), run
+   `oddsmaker-init-db` once on your computer. It only adds missing tables (here `my_bets`); no data
+   is changed. (The next scheduled job would also create it.)
+2. **Create the role.** Supabase dashboard, your project, **SQL Editor**, **New query**. Pick a
+   new long password of letters and digits only (not site_reader's), put it in place of
+   `CHANGE_ME`, and run:
+
+   ```sql
+   create role bets_writer with login password 'CHANGE_ME' connection limit 3;
+   alter role bets_writer set statement_timeout = '15s';
+   grant usage on schema public to bets_writer;
+   grant select, insert, update, delete on public.my_bets to bets_writer;
+   grant usage on sequence public.my_bets_id_seq to bets_writer;
+   -- only bets_writer touches the bets (site_reader got SELECT through the default privileges)
+   revoke all on public.my_bets from site_reader, anon, authenticated;
+   revoke all on sequence public.my_bets_id_seq from anon, authenticated;
+   ```
+
+   Then **delete that query from the SQL Editor's saved snippets/history**, as in step 1.
+3. **Check the grants** (no password in this one):
+
+   ```sql
+   select grantee, table_name, privilege_type from information_schema.role_table_grants
+   where table_schema = 'public'
+     and grantee in ('bets_writer', 'site_reader', 'anon', 'authenticated', 'service_role', 'PUBLIC')
+     and (grantee = 'bets_writer' or table_name = 'my_bets')
+   order by grantee, table_name;
+   ```
+
+   Expected: only `bets_writer` rows, all on `my_bets` (SELECT, INSERT, UPDATE, DELETE), plus
+   possibly `service_role` (Supabase's own server role, only usable with the service key, which the
+   site never has). If `my_bets` is ever dropped and recreated, re-run the revokes in step 2.
+4. **Connection string**: as in step 2, but the user is `bets_writer.<project-ref>` with the new
+   password: `postgresql://bets_writer.<project-ref>:<password>@<pooler-host>:6543/postgres`.
+5. **Pick a passphrase** for the page (at least 16 characters; the page refuses shorter ones;
+   use your password manager). It is checked
+   with a constant-time comparison and a 2 s wait after a wrong try.
+6. **Test locally (recommended)**: add both to your gitignored `.streamlit/secrets.toml` (the
+   layout is in `.streamlit/secrets.toml.example`), then run `python app/check_bets_role.py`. It
+   should print `connected as bets_writer`, eight `ok:` lines and `PASS`, and it never prints the
+   URL or writes a row.
+7. **Streamlit Cloud**: the app's menu, **Settings > Secrets**, add below the `[database]` block:
+   ```toml
+   [bets_database]
+   url = "postgresql://bets_writer.<project-ref>:<password>@<pooler-host>:6543/postgres"
+
+   [bets]
+   passphrase = "<your passphrase>"
+   ```
+   Save; the app restarts. Open My bets, unlock it with the passphrase and log a test bet.
+
+Without `[bets_database]` the page says logging is not set up; without a `[bets] passphrase` of 16+ characters it
+stays locked. Everything on the page (summary, breakdowns, the log and the forms) shows only after
+unlocking; the unlock lasts for that browser session.
+
+**Viewer separation.** The table has a `viewer` column and every read and write is filtered by
+it, but today it is always `owner`: since Streamlit 1.42, `st.user` does not give the app a
+Community Cloud viewer's email ("you can't use `st.user` to retrieve a user's Community Cloud
+account email"; that needs `st.login` with an OIDC provider, which is a new dependency, Authlib, and
+a Google Cloud OAuth client). The owner chose a single bettor with a passphrase (2026-11-30).
+Per-viewer bets can be added later without a schema change.
+
+**Rules for My bets** (`pricing/my_bets.py`, tested in `tests/test_my_bets.py`):
+- fair odds when placed: our latest prediction made at or before the bet (`p_final`); none for a
+  bet placed at or after kickoff; edge = p_final × price − 1.
+- closing line: as `jobs/settle.py`: the last Pinnacle snapshot (else a Kalshi midpoint with every
+  spread ≤ 6 cents) before kickoff, within 3 h of it and taken after the bet, Shin-devigged;
+  CLV = price × p_close − 1. None until kickoff, and none for a bet placed after our last pull.
+- result from the 90-minute score; postponed or cancelled = void (profit 0, no CLV). Profit
+  stake × (price − 1) or −stake. ROI = profit / stake on wins and losses.
+- times: "placed at" is entered and shown in the browser's time zone and stored in UTC; kickoffs stay
+  in UTC as on every page.
+
 ## Design notes
 
 - Midnight and lime palette (`.streamlit/config.toml` and `site.css`, 2026-11-30): page #0B0F14, cards and
@@ -144,7 +230,7 @@ gitignored `secrets.toml`; never in `.env`, the repo or GitHub Actions.
   all of it comes from `app/webhtml.py`, which escapes every value (team, player and book names, scraped
   reasons, agent sentences) and links only http(s) URLs. The footer is full-contrast HTML.
 
-- Read-only twice over: the role has only SELECT (and read-only transactions by default), and the
+- Read-only twice over (every page but My bets' own writes): the role has only SELECT (and read-only transactions by default), and the
   engine opens every transaction READ ONLY (`postgresql_readonly`).
 - The site never imports the model stack: holds are read from stored `news_holds` rows (a pick is
   held when a stored hold for its match has `event_at` after the pick's `sharp_taken_at`, the

@@ -250,9 +250,15 @@ def test_every_page_renders_with_footer(tmp_path, monkeypatch):
     create_all(eng)
     build(eng, datetime.now(UTC))
     monkeypatch.setenv("ODDSMAKER_SITE_DATABASE_URL", url)
-    at = AppTest.from_file("../app/streamlit_app.py", default_timeout=60).run()
+    for env in ("ODDSMAKER_SITE_BETS_URL", "ODDSMAKER_SITE_BETS_PASSPHRASE"):
+        monkeypatch.delenv(env, raising=False)  # a developer's preview variables
+    at = AppTest.from_file("../app/streamlit_app.py", default_timeout=60)
+    # Explicit secrets: without them AppTest reads the real .streamlit/secrets.toml (Supabase)
+    at.secrets["database"] = {"url": url}
+    at.secrets["bets_database"] = {"url": url}
+    at.run()
     for page in ("views/home.py", "views/value_bets.py", "views/matches.py",
-                 "views/track_record.py", "views/how_it_works.py"):
+                 "views/track_record.py", "views/my_bets.py", "views/how_it_works.py"):
         at.switch_page(page).run()
         assert not at.exception, (page, at.exception)
         # full-contrast HTML footer (st.html)

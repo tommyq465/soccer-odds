@@ -136,6 +136,33 @@ def neg_style(v) -> str:
     return LOSS if str(v).startswith("-") else ""
 
 
+def placed_text(ts) -> str:
+    return f"{pd.Timestamp(ts).tz_convert(tz):%d %b %H:%M}"
+
+
+def log_table(df: pd.DataFrame) -> None:
+    """The bets in ``df``, one row each, newest first (the full log, or one league's bets)."""
+    table = pd.DataFrame({
+        f"Placed ({tz_name})": df["placed_at"].map(placed_text),
+        "Match": df["match"],
+        "Pick": df["pick"],
+        "Book": df["book"],
+        "Price": [webui.odds(p, fmt) for p in df["price"]],
+        "Stake": df["stake"].map(money),
+        "Fair then": [webui.odds(1 / p, fmt) if pd.notna(p) and p > 0 else "–"
+                      for p in df["fair_p"]],
+        "Edge": df["edge"].map(webui.pct),
+        "Closing fair": [webui.odds(1 / p, fmt) if pd.notna(p) and p > 0 else "–"
+                         for p in df["close_p"]],
+        "CLV": df["clv"].map(webui.pct),
+        "Result": df["result"].fillna("pending"),
+        "Profit": df["profit"].map(lambda x: money(x, signed=True)),
+    })
+    st.dataframe(table.style.map(neg_style, subset=["Edge", "CLV", "Profit"])
+                 .map(lambda v: LOSS if v == "loss" else "", subset=["Result"]),
+                 hide_index=True, width="stretch")
+
+
 BREAKDOWN_HELP = {
     "Bets": "Every bet in this row, pending and void included",
     "Won": "Settled bets that won",
@@ -150,8 +177,9 @@ BREAKDOWN_HELP = {
 }
 
 
-def breakdown_table(by: str, name: str, title: str, what: str) -> None:
-    """One bordered card per breakdown: a heading, what one row is, and the table."""
+def breakdown_table(by: str, name: str, title: str, what: str, drill: bool = False) -> None:
+    """One bordered card per breakdown: a heading, what one row is, and the table. With
+    ``drill``, clicking a row lists that row's bets under the table."""
     t = breakdown(bets, by)
     table = pd.DataFrame({
         name: t["key"],
@@ -172,24 +200,33 @@ def breakdown_table(by: str, name: str, title: str, what: str) -> None:
     with st.container(border=True):
         st.html(f'<div class="of-section" style="margin-top:0">{webhtml.esc(title)}</div>')
         st.caption(what)
-        st.dataframe(table.style.map(neg_style, subset=["Profit", "ROI", "Avg CLV"]),
-                     column_config=config, hide_index=True, width="stretch")
+        styled = table.style.map(neg_style, subset=["Profit", "ROI", "Avg CLV"])
+        if not drill:
+            st.dataframe(styled, column_config=config, hide_index=True, width="stretch")
+            return
+        st.caption("Click a row to see its bets.")
+        event = st.dataframe(styled, column_config=config, hide_index=True, width="stretch",
+                             key=f"my_bets_by_{by}", on_select="rerun",
+                             selection_mode="single-row")
+        rows = event.selection.rows
+        if rows:
+            key = t["key"].iloc[rows[0]]
+            chosen = bets[bets[by] == key]
+            st.html(webhtml.label(f"{key}: {len(chosen)} bet{'s' * (len(chosen) != 1)}"))
+            log_table(chosen)
 
 
 if not bets.empty:
-    breakdown_table("book", "Book", "By book", "One row per sportsbook you placed bets with.")
+    breakdown_table("book", "Book", "By book", "One row per sportsbook you placed bets with.",
+                    drill=True)
     breakdown_table("league_name", "League", "By league", "One row per league of the matches "
-                    "you bet on.")
+                    "you bet on.", drill=True)
     st.caption("Won + Lost + Void + Pending = Bets. ROI leaves out voids and pending bets; "
                "Avg CLV counts only bets with a closing line (Bets with CLV). Hover a column "
                "name for its definition.")
 
 
 # --- the log ---------------------------------------------------------------------------------
-
-def placed_text(ts) -> str:
-    return f"{pd.Timestamp(ts).tz_convert(tz):%d %b %H:%M}"
-
 
 def bet_label(b) -> str:
     return (f"#{b.id} · {b.match} · {b.pick} · {webui.odds(b.price, fmt)} · "
@@ -200,26 +237,7 @@ webui.section("Bets")
 if bets.empty:
     st.html(webhtml.empty("No bets logged yet", "Bets you log below appear here."))
 else:
-    result = bets["result"].fillna("pending")
-    table = pd.DataFrame({
-        f"Placed ({tz_name})": bets["placed_at"].map(placed_text),
-        "Match": bets["match"],
-        "Pick": bets["pick"],
-        "Book": bets["book"],
-        "Price": [webui.odds(p, fmt) for p in bets["price"]],
-        "Stake": bets["stake"].map(money),
-        "Fair then": [webui.odds(1 / p, fmt) if pd.notna(p) and p > 0 else "–"
-                      for p in bets["fair_p"]],
-        "Edge": bets["edge"].map(webui.pct),
-        "Closing fair": [webui.odds(1 / p, fmt) if pd.notna(p) and p > 0 else "–"
-                         for p in bets["close_p"]],
-        "CLV": bets["clv"].map(webui.pct),
-        "Result": result,
-        "Profit": bets["profit"].map(lambda x: money(x, signed=True)),
-    })
-    st.dataframe(table.style.map(neg_style, subset=["Edge", "CLV", "Profit"])
-                 .map(lambda v: LOSS if v == "loss" else "", subset=["Result"]),
-                 hide_index=True, width="stretch")
+    log_table(bets)
     st.caption("Fair then: our fair odds from the last prediction before you placed the bet "
                "(none for a bet placed after kickoff). Closing fair: the devigged sharp price "
                "at our last pull before kickoff, taken after your bet. Void: postponed or "

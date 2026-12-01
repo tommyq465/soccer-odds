@@ -19,12 +19,13 @@ import webchrome
 import webdata
 import webhtml
 import webui
+from oddsmaker.config import LEAGUES
 from oddsmaker.pricing.my_bets import Summary, breakdown, parse_odds, summarize
 from oddsmaker.pricing.odds import decimal_to_american, format_american
 
 UNLOCK_KEY = "my_bets_unlocked"
 FLASH_KEY = "my_bets_flash"
-OUTCOME_LABEL = {"H": "Home", "D": "Draw", "A": "Away"}
+ALL_LEAGUES = "all"
 
 webui.header("My bets", "Bets actually placed, with our fair odds when each was placed, the "
              "closing line and the result, all worked out from our database.")
@@ -135,31 +136,53 @@ def neg_style(v) -> str:
     return LOSS if str(v).startswith("-") else ""
 
 
-def breakdown_table(by: str, title: str) -> None:
+BREAKDOWN_HELP = {
+    "Bets": "Every bet in this row, pending and void included",
+    "Won": "Settled bets that won",
+    "Lost": "Settled bets that lost",
+    "Void": "Postponed or cancelled match: stake returned, left out of ROI",
+    "Pending": "Match not finished yet",
+    "Staked": "Total stake, pending bets included",
+    "Profit": "Won and lost bets only",
+    "ROI": "Profit / stake on won and lost bets",
+    "Avg CLV": "Average closing line value: price you got × closing fair probability − 1",
+    "Bets with CLV": "How many bets the Avg CLV is based on (bets with a closing line)",
+}
+
+
+def breakdown_table(by: str, name: str, title: str, what: str) -> None:
+    """One bordered card per breakdown: a heading, what one row is, and the table."""
     t = breakdown(bets, by)
     table = pd.DataFrame({
-        title: t["key"],
+        name: t["key"],
         "Bets": t["bets"],
-        "W–L–V": [f"{w}–{lo}–{v}" for w, lo, v in zip(t["wins"], t["losses"], t["voids"],
-                                                     strict=True)],
+        "Won": t["wins"],
+        "Lost": t["losses"],
+        "Void": t["voids"],
         "Pending": t["pending"],
         "Staked": t["staked"].map(money),
         "Profit": t["profit"].map(lambda x: money(x, signed=True)),
         "ROI": t["roi"].map(webui.pct),
         "Avg CLV": t["clv_mean"].map(webui.pct),
-        "CLV n": t["clv_n"],
+        "Bets with CLV": t["clv_n"],
     })
-    st.dataframe(table.style.map(neg_style, subset=["Profit", "ROI", "Avg CLV"]),
-                 hide_index=True, width="stretch")
+    config = {c: st.column_config.Column(c, help=h, alignment="right")
+              for c, h in BREAKDOWN_HELP.items()}
+    config[name] = st.column_config.Column(name, help=what, pinned=True)
+    with st.container(border=True):
+        st.html(f'<div class="of-section" style="margin-top:0">{webhtml.esc(title)}</div>')
+        st.caption(what)
+        st.dataframe(table.style.map(neg_style, subset=["Profit", "ROI", "Avg CLV"]),
+                     column_config=config, hide_index=True, width="stretch")
 
 
 if not bets.empty:
-    webui.section("Breakdowns", "Sample sizes in every row: Bets, W–L–V and CLV n.")
-    # stacked, full width: nine columns do not fit side by side
-    st.html(webhtml.label("By book"))
-    breakdown_table("book", "Book")
-    st.html(webhtml.label("By league"))
-    breakdown_table("league_name", "League")
+    breakdown_table("book", "Book", "By book", "One row per sportsbook you placed bets with.")
+    breakdown_table("league_name", "League", "By league", "One row per league of the matches "
+                    "you bet on.")
+    st.caption("Won + Lost + Void + Pending = Bets. ROI leaves out voids and pending bets; "
+               "Avg CLV counts only bets with a closing line (Bets with CLV). Hover a column "
+               "name for its definition.")
 
 
 # --- the log ---------------------------------------------------------------------------------
@@ -205,20 +228,47 @@ else:
 
 # --- logging, editing and deleting (passphrase) ----------------------------------------------
 
+def match_label(m, with_league: bool) -> str:
+    text = f"{pd.Timestamp(m.kickoff_utc):%a %d %b %H:%M} UTC · {m.home} vs {m.away}"
+    return f"{webui.league_name(m.league)} · {text}" if with_league else text
+
+
+def pick_match(key: str, choices: pd.DataFrame, bet=None):
+    """League filter, then the match. Outside the form, so the outcome buttons can name the
+    teams of the chosen match. Returns that match's row (or None)."""
+    present = set(choices["league"])
+    leagues = [ALL_LEAGUES, *[c for c in LEAGUES if c in present],
+               *sorted(present - set(LEAGUES))]
+    c1, c2 = st.columns([1, 3])
+    league = c1.selectbox(
+        "League", leagues, key=f"{key}_league",
+        format_func=lambda c: "All leagues" if c == ALL_LEAGUES else webui.league_name(c),
+        index=leagues.index(bet.league) if bet is not None and bet.league in leagues else 0)
+    shown = choices if league == ALL_LEAGUES else choices[choices["league"] == league]
+    rows = {int(m.id): m for m in shown.itertuples(index=False)}
+    ids = list(rows)
+    mid = c2.selectbox(
+        "Match", ids, key=f"{key}_match",
+        format_func=lambda i: match_label(rows[i], league == ALL_LEAGUES),
+        index=ids.index(bet.match_id) if bet is not None and bet.match_id in rows else None,
+        placeholder=f"Choose a match ({len(ids)} kick off from "
+                    f"{webdata.BET_WINDOW_DAYS} days ago to {webdata.BET_WINDOW_DAYS} ahead)")
+    return rows.get(mid) if mid is not None else None
+
+
 def bet_form(key: str, choices: pd.DataFrame, books: tuple[str, ...], bet=None) -> dict | None:
     """The fields of one bet; returns the submitted values (or None). With ``bet``, prefilled
     for editing and with a Delete button."""
-    labels = dict(zip(choices["id"], choices["label"], strict=True))
-    match_ids = list(labels)
+    m = pick_match(key, choices, bet)
+    if m is None:
+        st.caption("Choose a match to fill in the rest of the bet.")
+        return None
+    outcomes = {"H": f"{m.home} win", "D": "Draw", "A": f"{m.away} win"}
     with st.form(key):
-        mid = st.selectbox("Match", match_ids, format_func=labels.get,
-                           index=match_ids.index(bet.match_id) if bet is not None else None,
-                           placeholder="Choose a match (kickoff from 14 days ago to 14 ahead)")
         c1, c2, c3 = st.columns(3)
-        outcome = c1.radio("Outcome", list(OUTCOME_LABEL), format_func=OUTCOME_LABEL.get,
+        outcome = c1.radio("Outcome", list(outcomes), format_func=outcomes.get,
                            horizontal=True,
-                           index=list(OUTCOME_LABEL).index(bet.outcome) if bet is not None
-                           else 0)
+                           index=list(outcomes).index(bet.outcome) if bet is not None else 0)
         book = c2.selectbox("Book", books, format_func=webdata.book_name,
                             index=books.index(bet.bookmaker)
                             if bet is not None and bet.bookmaker in books else 0)
@@ -253,14 +303,12 @@ def bet_form(key: str, choices: pd.DataFrame, books: tuple[str, ...], bet=None) 
         if not go:
             return None
         try:
-            if mid is None:
-                raise ValueError("Choose a match.")
             price = parse_odds(odds_text, odds_fmt)
             placed_at = datetime.combine(day, clock, tzinfo=tz).astimezone(UTC)
         except ValueError as exc:
             st.error(str(exc))
             return None
-        return {"match_id": int(mid), "outcome": outcome, "bookmaker": book, "price": price,
+        return {"match_id": int(m.id), "outcome": outcome, "bookmaker": book, "price": price,
                 "stake": stake or 0.0, "placed_at": placed_at}
 
 

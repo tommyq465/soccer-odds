@@ -321,8 +321,17 @@ def test_page_is_locked_then_logs_and_deletes_a_bet(tmp_path, monkeypatch):
     assert not at.exception
     assert not page_problems(at)
     assert "Total staked" in page_text() and len(at.dataframe) == 3  # 2 breakdowns + the log
+    # the rest of the form appears once a match is chosen
+    assert not any(t.label == "Odds you got" for t in at.text_input)
+    league = next(sb for sb in at.selectbox if sb.label == "League")
+    assert league.options == ["All leagues", "Premier League"]
+    league.select("EPL").run()
     form_match = next(sb for sb in at.selectbox if sb.label == "Match")
-    form_match.select(1)  # the form's widgets are submitted together with its button
+    assert form_match.options[0].endswith("Arsenal vs Chelsea")
+    form_match.select(1).run()
+    outcome = next(r for r in at.radio if r.label == "Outcome")
+    assert outcome.options == ["Arsenal win", "Draw", "Chelsea win"]  # team names, not Home
+    # the form's widgets are submitted together with its button
     next(t for t in at.text_input if t.label == "Odds you got").input("+150")
     next(n for n in at.number_input if n.label == "Stake ($)").set_value(25.0)
     next(b for b in at.button if b.label == "Log bet").click().run()

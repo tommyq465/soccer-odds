@@ -104,6 +104,121 @@ bets["book"] = bets["bookmaker"].map(webdata.book_name)
 bets["league_name"] = bets["league"].map(webui.league_name)
 
 
+# --- logging, editing and deleting (passphrase) ----------------------------------------------
+
+def match_label(m, with_league: bool) -> str:
+    text = f"{pd.Timestamp(m.kickoff_utc):%a %d %b %H:%M} UTC · {m.home} vs {m.away}"
+    return f"{webui.league_name(m.league)} · {text}" if with_league else text
+
+
+def pick_match(key: str, choices: pd.DataFrame, bet=None):
+    """League filter, then the match. Outside the form, so the outcome buttons can name the
+    teams of the chosen match. Returns that match's row (or None)."""
+    present = set(choices["league"])
+    leagues = [ALL_LEAGUES, *[c for c in LEAGUES if c in present],
+               *sorted(present - set(LEAGUES))]
+    c1, c2 = st.columns([1, 3])
+    league = c1.selectbox(
+        "League", leagues, key=f"{key}_league",
+        format_func=lambda c: "All leagues" if c == ALL_LEAGUES else webui.league_name(c),
+        index=leagues.index(bet.league) if bet is not None and bet.league in leagues else 0)
+    shown = choices if league == ALL_LEAGUES else choices[choices["league"] == league]
+    rows = {int(m.id): m for m in shown.itertuples(index=False)}
+    ids = list(rows)
+    mid = c2.selectbox(
+        "Match", ids, key=f"{key}_match",
+        format_func=lambda i: match_label(rows[i], league == ALL_LEAGUES),
+        index=ids.index(bet.match_id) if bet is not None and bet.match_id in rows else None,
+        placeholder=f"Choose a match ({len(ids)} kick off from "
+                    f"{webdata.BET_WINDOW_DAYS} days ago to {webdata.BET_WINDOW_DAYS} ahead)")
+    return rows.get(mid) if mid is not None else None
+
+
+def bet_form(key: str, choices: pd.DataFrame, books: tuple[str, ...], bet=None) -> dict | None:
+    """The fields of one bet; returns the submitted values (or None). With ``bet``, prefilled
+    for editing and with a Delete button."""
+    m = pick_match(key, choices, bet)
+    if m is None:
+        st.caption("Choose a match to enter the pick, book, odds and stake.")
+        return None
+    outcomes = {"H": f"{m.home} win", "D": "Draw", "A": f"{m.away} win"}
+    with st.form(key, border=False):
+        c1, c2, c3, c4 = st.columns([2.6, 1.4, 1, 1], vertical_alignment="bottom")
+        outcome = c1.radio("Outcome", list(outcomes), format_func=outcomes.get,
+                           horizontal=True,
+                           index=list(outcomes).index(bet.outcome) if bet is not None else 0)
+        book = c2.selectbox("Book", books, format_func=webdata.book_name,
+                            index=books.index(bet.bookmaker)
+                            if bet is not None and bet.bookmaker in books else 0)
+        default_odds = ""
+        if bet is not None:
+            default_odds = (format_american(decimal_to_american(bet.price)) if fmt == "American"
+                            else f"{bet.price:.2f}")
+        # the format follows the page's odds toggle (top right)
+        odds_text = c3.text_input(f"Odds ({fmt})", value=default_odds,
+                                  placeholder="+150" if fmt == "American" else "2.50",
+                                  help="The price you got, in the format picked at the top "
+                                       "right of the page.")
+        stake = c4.number_input("Stake ($)", min_value=0.0, step=5.0, format="%.2f",
+                                value=float(bet.stake) if bet is not None else None)
+        placed = (pd.Timestamp(bet.placed_at).tz_convert(tz).to_pydatetime() if bet is not None
+                  else datetime.now(tz).replace(second=0, microsecond=0))
+        c5, c6, c7 = st.columns([1.3, 1.3, 2.4], vertical_alignment="bottom")
+        day = c5.date_input("Placed on", value=placed.date())
+        clock = c6.time_input(f"Time ({tz_name})", value=placed.time(), step=60)
+        if bet is None:
+            go = c7.form_submit_button("Log bet", type="primary")
+            remove = False
+        else:
+            confirm = st.checkbox("Yes, delete this bet")
+            b1, b2 = st.columns(2)
+            go = b1.form_submit_button("Save changes", type="primary")
+            remove = b2.form_submit_button("Delete bet")
+            if remove and not confirm:
+                st.error("Tick “Yes, delete this bet” first.")
+                return None
+            if remove:
+                return {"delete": True}
+        if not go:
+            return None
+        try:
+            price = parse_odds(odds_text, fmt)
+            placed_at = datetime.combine(day, clock, tzinfo=tz).astimezone(UTC)
+        except ValueError as exc:
+            st.error(str(exc))
+            return None
+        return {"match_id": int(m.id), "outcome": outcome, "bookmaker": book, "price": price,
+                "stake": stake or 0.0, "placed_at": placed_at}
+
+
+def save(action, *args, done: str, **fields) -> None:
+    try:
+        ok = action(eng, betstore.OWNER, *args, now=datetime.now(UTC), books=books, **fields)
+    except ValueError as exc:
+        st.error(str(exc))
+        return
+    except SQLAlchemyError as exc:
+        st.error(f"Could not save ({type(exc).__name__}).")
+        return
+    if ok is False:
+        st.error("That bet no longer exists.")
+        return
+    st.session_state[FLASH_KEY] = done
+    st.rerun()
+
+
+_, books = webdata.load_books()
+choices = webui.bet_choices(ids)
+with st.container(border=True, key="of_log_bet"):
+    st.html('<div class="of-section" style="margin-top:0">Log a bet</div>')
+    if choices.empty:
+        st.caption(f"No matches kick off within {webdata.BET_WINDOW_DAYS} days of today.")
+    else:
+        new = bet_form("my_bets_add", choices, books)
+        if new:
+            save(betstore.add_bet, done="Bet logged.", **new)
+
+
 # --- summary ---------------------------------------------------------------------------------
 
 def money(x: float | None, signed: bool = False) -> str:
@@ -370,118 +485,6 @@ else:
                "at our last pull before kickoff, taken after your bet. Void: postponed or "
                "cancelled match.")
 
-
-# --- logging, editing and deleting (passphrase) ----------------------------------------------
-
-def match_label(m, with_league: bool) -> str:
-    text = f"{pd.Timestamp(m.kickoff_utc):%a %d %b %H:%M} UTC · {m.home} vs {m.away}"
-    return f"{webui.league_name(m.league)} · {text}" if with_league else text
-
-
-def pick_match(key: str, choices: pd.DataFrame, bet=None):
-    """League filter, then the match. Outside the form, so the outcome buttons can name the
-    teams of the chosen match. Returns that match's row (or None)."""
-    present = set(choices["league"])
-    leagues = [ALL_LEAGUES, *[c for c in LEAGUES if c in present],
-               *sorted(present - set(LEAGUES))]
-    c1, c2 = st.columns([1, 3])
-    league = c1.selectbox(
-        "League", leagues, key=f"{key}_league",
-        format_func=lambda c: "All leagues" if c == ALL_LEAGUES else webui.league_name(c),
-        index=leagues.index(bet.league) if bet is not None and bet.league in leagues else 0)
-    shown = choices if league == ALL_LEAGUES else choices[choices["league"] == league]
-    rows = {int(m.id): m for m in shown.itertuples(index=False)}
-    ids = list(rows)
-    mid = c2.selectbox(
-        "Match", ids, key=f"{key}_match",
-        format_func=lambda i: match_label(rows[i], league == ALL_LEAGUES),
-        index=ids.index(bet.match_id) if bet is not None and bet.match_id in rows else None,
-        placeholder=f"Choose a match ({len(ids)} kick off from "
-                    f"{webdata.BET_WINDOW_DAYS} days ago to {webdata.BET_WINDOW_DAYS} ahead)")
-    return rows.get(mid) if mid is not None else None
-
-
-def bet_form(key: str, choices: pd.DataFrame, books: tuple[str, ...], bet=None) -> dict | None:
-    """The fields of one bet; returns the submitted values (or None). With ``bet``, prefilled
-    for editing and with a Delete button."""
-    m = pick_match(key, choices, bet)
-    if m is None:
-        st.caption("Choose a match to fill in the rest of the bet.")
-        return None
-    outcomes = {"H": f"{m.home} win", "D": "Draw", "A": f"{m.away} win"}
-    with st.form(key):
-        c1, c2, c3 = st.columns(3)
-        outcome = c1.radio("Outcome", list(outcomes), format_func=outcomes.get,
-                           horizontal=True,
-                           index=list(outcomes).index(bet.outcome) if bet is not None else 0)
-        book = c2.selectbox("Book", books, format_func=webdata.book_name,
-                            index=books.index(bet.bookmaker)
-                            if bet is not None and bet.bookmaker in books else 0)
-        odds_fmt = c3.radio("Odds as", webui.FORMATS, horizontal=True,
-                            index=webui.FORMATS.index(fmt))
-        c4, c5, c6, c7 = st.columns(4)
-        default_odds = ""
-        if bet is not None:
-            default_odds = (format_american(decimal_to_american(bet.price)) if fmt == "American"
-                            else f"{bet.price:.2f}")
-        odds_text = c4.text_input("Odds you got", value=default_odds,
-                                  placeholder="+150 or 2.50")
-        stake = c5.number_input("Stake ($)", min_value=0.0, step=5.0, format="%.2f",
-                                value=float(bet.stake) if bet is not None else None)
-        placed = (pd.Timestamp(bet.placed_at).tz_convert(tz).to_pydatetime() if bet is not None
-                  else datetime.now(tz).replace(second=0, microsecond=0))
-        day = c6.date_input("Placed on", value=placed.date())
-        clock = c7.time_input(f"Time ({tz_name})", value=placed.time(), step=60)
-        if bet is None:
-            go = st.form_submit_button("Log bet", type="primary")
-            remove = False
-        else:
-            confirm = st.checkbox("Yes, delete this bet")
-            b1, b2 = st.columns(2)
-            go = b1.form_submit_button("Save changes", type="primary")
-            remove = b2.form_submit_button("Delete bet")
-            if remove and not confirm:
-                st.error("Tick “Yes, delete this bet” first.")
-                return None
-            if remove:
-                return {"delete": True}
-        if not go:
-            return None
-        try:
-            price = parse_odds(odds_text, odds_fmt)
-            placed_at = datetime.combine(day, clock, tzinfo=tz).astimezone(UTC)
-        except ValueError as exc:
-            st.error(str(exc))
-            return None
-        return {"match_id": int(m.id), "outcome": outcome, "bookmaker": book, "price": price,
-                "stake": stake or 0.0, "placed_at": placed_at}
-
-
-def save(action, *args, done: str, **fields) -> None:
-    try:
-        ok = action(eng, betstore.OWNER, *args, now=datetime.now(UTC), books=books, **fields)
-    except ValueError as exc:
-        st.error(str(exc))
-        return
-    except SQLAlchemyError as exc:
-        st.error(f"Could not save ({type(exc).__name__}).")
-        return
-    if ok is False:
-        st.error("That bet no longer exists.")
-        return
-    st.session_state[FLASH_KEY] = done
-    st.rerun()
-
-
-webui.section("Log a bet")
-_, books = webdata.load_books()
-choices = webui.bet_choices(ids)
-if choices.empty:
-    st.html(webhtml.notice("No matches kick off within 14 days of today."))
-else:
-    new = bet_form("my_bets_add", choices, books)
-    if new:
-        save(betstore.add_bet, done="Bet logged.", **new)
 
 if not bets.empty:
     webui.section("Edit or delete a bet")

@@ -50,6 +50,9 @@ def parse_odds(text: str, fmt: str) -> float:
         if abs(x) < 100:
             raise ValueError("American odds are -100 or lower, or +100 or higher.")
         return round(float(american_to_decimal(x)), 6)
+    if s[0] in "+-":
+        raise ValueError(f"'{text}' looks like American odds: switch the odds format at the "
+                         "top right of the page to American, or enter decimal odds like 2.50.")
     if x <= 1:
         raise ValueError("Decimal odds must be above 1.00.")
     if x > 1000:

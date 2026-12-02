@@ -44,6 +44,7 @@ def test_parse_odds(text, fmt, want):
 @pytest.mark.parametrize(("text", "fmt"), [
     ("", "American"), ("abc", "American"), ("+50", "American"), ("-99", "American"),
     ("1.0", "Decimal"), ("0.5", "Decimal"), ("nan", "Decimal"), ("5000", "Decimal"),
+    ("+150", "Decimal"), ("-120", "Decimal"),  # American typed while the page shows decimal
 ])
 def test_parse_odds_rejects(text, fmt):
     with pytest.raises(ValueError):
@@ -322,7 +323,9 @@ def test_page_is_locked_then_logs_and_deletes_a_bet(tmp_path, monkeypatch):
     assert not page_problems(at)
     assert "Total staked" in page_text() and len(at.dataframe) == 3  # 2 breakdowns + the log
     # the rest of the form appears once a match is chosen
-    assert not any(t.label == "Odds you got" for t in at.text_input)
+    assert not any(t.label.startswith("Odds (") for t in at.text_input)
+    # the form sits at the top, above the summary tiles
+    assert page_text().index("Log a bet") < page_text().index("Total staked")
     league = next(sb for sb in at.selectbox if sb.label == "League")
     assert league.options == ["All leagues", "Premier League"]
     league.select("EPL").run()
@@ -332,7 +335,8 @@ def test_page_is_locked_then_logs_and_deletes_a_bet(tmp_path, monkeypatch):
     outcome = next(r for r in at.radio if r.label == "Outcome")
     assert outcome.options == ["Arsenal win", "Draw", "Chelsea win"]  # team names, not Home
     # the form's widgets are submitted together with its button
-    next(t for t in at.text_input if t.label == "Odds you got").input("+150")
+    # the odds box follows the page's odds toggle (American by default)
+    next(t for t in at.text_input if t.label == "Odds (American)").input("+150")
     next(n for n in at.number_input if n.label == "Stake ($)").set_value(25.0)
     next(b for b in at.button if b.label == "Log bet").click().run()
     assert not at.exception, at.exception

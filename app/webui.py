@@ -276,3 +276,99 @@ def chart(c) -> None:
 
 
 footer = webchrome.footer
+
+
+# --- tables: one style for every table on the site --------------------------------------------
+# Cells hold real numbers (so a column sorts as numbers) and the column kind sets the format.
+# Color carries meaning only: losses and negative numbers red, wins lime, pending / void grey.
+
+ODDS, PCT, MONEY, SIGNED_MONEY, COUNT, RESULT = (
+    "odds", "pct", "money", "signed_money", "count", "result")
+RESULT_COLORS = {"win": ACCENT, "loss": LOSS, "pending": AXIS_TEXT, "void": AXIS_TEXT}
+ROW_HEIGHT = 38  # px; Streamlit's default is 35
+
+
+def odds_value(decimal: float | None, fmt: str) -> float | None:
+    """A decimal price as the number shown: American (e.g. 130, -109) or decimal."""
+    if decimal is None or pd.isna(decimal) or decimal <= 1:
+        return None
+    if fmt == "American":
+        return float(round(decimal_to_american(decimal)))
+    return float(decimal)
+
+
+def pct_value(x: float | None) -> float | None:
+    """A fraction as the percent shown (0.089 -> 8.9)."""
+    return None if x is None or pd.isna(x) else round(float(x) * 100, 1)
+
+
+NUMERIC = (ODDS, PCT, MONEY, SIGNED_MONEY, COUNT)
+
+
+def _formatter(kind: str | None, fmt: str):
+    """How a number of this kind is shown; None for text columns."""
+    if kind == ODDS:
+        return (lambda v: f"{v:+.0f}") if fmt == "American" else (lambda v: f"{v:.2f}")
+    if kind == PCT:
+        return lambda v: ("0.0%" if round(v, 1) == 0
+                          else f"{'+' if v > 0 else '−'}{abs(v):.1f}%")
+    if kind == MONEY:
+        return lambda v: f"${v:,.2f}"
+    if kind == SIGNED_MONEY:
+        return lambda v: ("$0.00" if round(v, 2) == 0
+                          else f"{'+' if v > 0 else '−'}${abs(v):,.2f}")
+    if kind == COUNT:
+        return lambda v: f"{v:.0f}"
+    return None
+
+
+def _cell_color(kind: str | None, v) -> str:
+    """``v``: the cell's number (or its text for a RESULT column)."""
+    if kind == RESULT:
+        c = RESULT_COLORS.get(str(v))
+        return f"color: {c}" if c else ""
+    if kind in (PCT, SIGNED_MONEY) and v is not None and pd.notna(v) and v < 0:
+        return f"color: {LOSS}"
+    return ""
+
+
+def table(df: pd.DataFrame, kinds: dict[str, str], fmt: str = "American",
+          help: dict[str, str] | None = None, pinned: str | None = None, **kwargs):
+    """Every table on the site goes through here. ``kinds``: column -> ODDS | PCT | MONEY |
+    SIGNED_MONEY | COUNT | RESULT (other columns are text); ``help``: column tooltips;
+    ``pinned``: a first column kept in view when scrolling sideways. Other keyword arguments
+    go to st.dataframe (key, on_select, ...); returns what it returns.
+
+    A number column without gaps keeps its numbers (it sorts as numbers; the styler only sets
+    how they read). Streamlit draws a missing number as "None" whatever the styler says, so a
+    column with gaps is shown as formatted text with '–' in them, right-aligned."""
+    help = help or {}
+    numbers = {c: pd.to_numeric(df[c], errors="coerce").astype(float)
+               for c, k in kinds.items() if k in NUMERIC and c in df}
+    shown = df.copy()
+    config = {}
+    for c in df.columns:
+        kind, tip = kinds.get(c), help.get(c)
+        if c in numbers and numbers[c].isna().any():
+            f = _formatter(kind, fmt)
+            shown[c] = [f(v) if pd.notna(v) else "–" for v in numbers[c]]
+            config[c] = st.column_config.TextColumn(c, help=tip, alignment="right")
+        elif c in numbers:
+            shown[c] = numbers[c]
+            config[c] = st.column_config.NumberColumn(c, help=tip)
+        else:
+            config[c] = st.column_config.Column(c, help=tip)
+    if pinned:
+        config[pinned] = st.column_config.Column(pinned, help=help.get(pinned), pinned=True)
+    styled = shown.style
+    for c in df.columns:
+        kind = kinds.get(c)
+        if c in numbers and not numbers[c].isna().any():
+            styled = styled.format(_formatter(kind, fmt), subset=[c])
+        if kind in (PCT, SIGNED_MONEY, RESULT):
+            # color from the number (or the result text), whichever way the cell is shown
+            values = numbers[c] if c in numbers else df[c]
+            colors = [_cell_color(kind, v) for v in values]
+            styled = styled.apply(lambda _col, cs=colors: cs, subset=[c])
+    return st.dataframe(styled, column_config=config, hide_index=True, width="stretch",
+                        row_height=ROW_HEIGHT, **kwargs)

@@ -85,15 +85,14 @@ else:
                   for h, a in zip(s["home_goals"], s["away_goals"], strict=True)],
         "Pick": s["pick"],
         "Book": s["bookmaker"].map(webdata.book_name),
-        "Price": [webui.odds(p, fmt) for p in s["price"]],
-        "Closing price": [webui.odds(p, fmt) for p in s["closing_price"]],
-        "Edge": s["ev"].map(webui.pct),
-        "CLV": s["clv"].map(webui.pct),
+        "Price": [webui.odds_value(p, fmt) for p in s["price"]],
+        "Closing price": [webui.odds_value(p, fmt) for p in s["closing_price"]],
+        "Edge": s["ev"].map(webui.pct_value),
+        "CLV": s["clv"].map(webui.pct_value),
         "Result": s["result"],
     })
-    # meaning color only: losses and negative edge / CLV (no other cell is colored)
-    loss = f"color: {webui.LOSS}"
-    st.dataframe(table.style.map(lambda v: loss if str(v).startswith("-") else "",
-                                 subset=["Edge", "CLV"])
-                 .map(lambda v: loss if v == "loss" else "", subset=["Result"]),
-                 hide_index=True, width="stretch")
+    webui.table(table, {"Price": webui.ODDS, "Closing price": webui.ODDS, "Edge": webui.PCT,
+                        "CLV": webui.PCT, "Result": webui.RESULT}, fmt, pinned="Kickoff",
+                help={"Closing price": "The same book's price at our last pull before kickoff",
+                      "Edge": "Our fair probability × the price − 1, when the pick was made",
+                      "CLV": "Price × closing fair probability − 1"})

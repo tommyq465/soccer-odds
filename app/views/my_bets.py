@@ -268,38 +268,40 @@ def placed_text(ts) -> str:
     return f"{pd.Timestamp(ts).tz_convert(tz):%d %b %H:%M}"
 
 
-def log_table(df: pd.DataFrame) -> None:
-    """The bets in ``df``, one row each, newest first (the full log, or one league's bets)."""
+def log_table(df: pd.DataFrame, **kwargs) -> None:
+    """The bets in ``df``, one row each, newest first (the full log, or one row's bets)."""
     table = pd.DataFrame({
         f"Placed ({tz_name})": df["placed_at"].map(placed_text),
         "Match": df["match"],
         "Pick": df["pick"],
         "Book": df["book"],
-        "Price": [webui.odds(p, fmt) for p in df["price"]],
-        "Stake": df["stake"].map(money),
-        "Fair then": [webui.odds(1 / p, fmt) if pd.notna(p) and p > 0 else "–"
+        "Price": [webui.odds_value(p, fmt) for p in df["price"]],
+        "Stake": df["stake"].astype(float),
+        "Fair then": [webui.odds_value(1 / p, fmt) if pd.notna(p) and p > 0 else None
                       for p in df["fair_p"]],
-        "Edge": df["edge"].map(webui.pct),
-        "Closing fair": [webui.odds(1 / p, fmt) if pd.notna(p) and p > 0 else "–"
+        "Edge": df["edge"].map(webui.pct_value),
+        "Closing fair": [webui.odds_value(1 / p, fmt) if pd.notna(p) and p > 0 else None
                          for p in df["close_p"]],
-        "CLV": df["clv"].map(webui.pct),
+        "CLV": df["clv"].map(webui.pct_value),
         "Result": df["result"].fillna("pending"),
-        "Profit": df["profit"].map(lambda x: money(x, signed=True)),
+        "Profit": df["profit"].astype(float),
     })
-    st.dataframe(table.style.map(neg_style, subset=["Edge", "CLV", "Profit"])
-                 .map(lambda v: LOSS if v == "loss" else "", subset=["Result"]),
-                 hide_index=True, width="stretch", column_config=LOG_HELP)
+    webui.table(table, LOG_KINDS, fmt, help=LOG_HELP, pinned=f"Placed ({tz_name})", **kwargs)
 
 
+LOG_KINDS = {"Price": webui.ODDS, "Stake": webui.MONEY, "Fair then": webui.ODDS,
+             "Edge": webui.PCT, "Closing fair": webui.ODDS, "CLV": webui.PCT,
+             "Result": webui.RESULT, "Profit": webui.SIGNED_MONEY}
 LOG_HELP = {
-    "Fair then": st.column_config.Column(
-        help="Our fair odds from the last prediction before you placed the bet (none for a "
-             "bet placed after kickoff)"),
-    "Edge": st.column_config.Column(help="Fair probability then × price you got − 1"),
-    "Closing fair": st.column_config.Column(
-        help="The devigged sharp price at our last pull before kickoff, taken after your bet"),
-    "CLV": st.column_config.Column(help="Price you got × closing fair probability − 1"),
-    "Result": st.column_config.Column(help="void: postponed or cancelled match, stake returned"),
+    "Price": "The price you got",
+    "Fair then": "Our fair odds from the last prediction before you placed the bet (none for a "
+                 "bet placed after kickoff)",
+    "Edge": "Fair probability then × price you got − 1",
+    "Closing fair": "The devigged sharp price at our last pull before kickoff, taken after "
+                    "your bet",
+    "CLV": "Price you got × closing fair probability − 1",
+    "Result": "void: postponed or cancelled match, stake returned",
+    "Profit": "Won: stake × (price − 1); lost: −stake; void: 0",
 }
 
 
@@ -328,20 +330,20 @@ def breakdown_table(by: str, name: str, title: str, what: str) -> None:
         "Lost": t["losses"],
         "Void": t["voids"],
         "Pending": t["pending"],
-        "Staked": t["staked"].map(money),
-        "Profit": t["profit"].map(lambda x: money(x, signed=True)),
-        "ROI": t["roi"].map(webui.pct),
-        "Avg CLV": t["clv_mean"].map(webui.pct),
+        "Staked": t["staked"].astype(float),
+        "Profit": t["profit"].astype(float),
+        "ROI": t["roi"].map(webui.pct_value),
+        "Avg CLV": t["clv_mean"].map(webui.pct_value),
         "Bets with CLV": t["clv_n"],
     })
-    config = {c: st.column_config.Column(c, help=h, alignment="right")
-              for c, h in BREAKDOWN_HELP.items()}
-    config[name] = st.column_config.Column(name, help=what, pinned=True)
+    kinds = {c: webui.COUNT for c in ("Bets", "Won", "Lost", "Void", "Pending",
+                                      "Bets with CLV")}
+    kinds |= {"Staked": webui.MONEY, "Profit": webui.SIGNED_MONEY, "ROI": webui.PCT,
+              "Avg CLV": webui.PCT}
     st.html(webhtml.label(title, what))
-    styled = table.style.map(neg_style, subset=["Profit", "ROI", "Avg CLV"])
-    event = st.dataframe(styled, column_config=config, hide_index=True, width="stretch",
-                         key=f"my_bets_by_{by}", on_select="rerun",
-                         selection_mode="single-row")
+    event = webui.table(table, kinds, fmt, help={name: what, **BREAKDOWN_HELP}, pinned=name,
+                        key=f"my_bets_by_{by}", on_select="rerun",
+                        selection_mode="single-row")
     rows = event.selection.rows
     if rows and rows[0] < len(t):
         key = t["key"].iloc[rows[0]]
@@ -451,12 +453,11 @@ def charts() -> None:
                 "Odds range": t["key"],
                 "Bets": t["bets"],
                 "W–L": [f"{w}–{lo}" for w, lo in zip(t["wins"], t["losses"], strict=True)],
-                "ROI": t["roi"].map(webui.pct),
-                "Avg CLV": t["clv_mean"].map(webui.pct),
+                "ROI": t["roi"].map(webui.pct_value),
+                "Avg CLV": t["clv_mean"].map(webui.pct_value),
             })
-            st.dataframe(table.style.map(neg_style, subset=["ROI", "Avg CLV"]),
-                         hide_index=True, width="stretch",
-                         column_config={"Odds range": st.column_config.Column(width="medium")})
+            webui.table(table, {"Bets": webui.COUNT, "ROI": webui.PCT,
+                                "Avg CLV": webui.PCT}, fmt)
             how_to_read("longshots (+250 or longer) win rarely, so their ROI swings the "
                         "most; judge them by average CLV.")
 

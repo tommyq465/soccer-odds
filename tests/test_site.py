@@ -554,3 +554,36 @@ def test_negative_values_use_the_loss_color_only():
     assert row.count("of-neg") == 1 and "\u22122.6%" in row and "&lt;script&gt;" in row
     assert "of-neg" in webhtml.tiles([webhtml.Tile("Average CLV", "-1.2%", negative=True)])
     assert "of-neg" not in webhtml.tiles([webhtml.Tile("ROI", "-5.0%")])  # only when flagged
+
+
+# --- the shared table style (webui.table) -----------------------------------------------------
+
+def test_table_cell_formats():
+    import webui
+
+    f = webui._formatter
+    assert f(webui.ODDS, "American")(130.0) == "+130"
+    assert f(webui.ODDS, "American")(-109.0) == "-109"
+    assert f(webui.ODDS, "Decimal")(2.3) == "2.30"
+    assert f(webui.PCT, "American")(8.9) == "+8.9%"
+    assert f(webui.PCT, "American")(0.04) == "0.0%"
+    assert f(webui.PCT, "American")(-4.8) == "−4.8%"  # the same minus sign as money
+    assert f(webui.MONEY, "American")(1250.0) == "$1,250.00"
+    assert f(webui.SIGNED_MONEY, "American")(96.25) == "+$96.25"
+    assert f(webui.SIGNED_MONEY, "American")(-50.0) == "−$50.00"
+    assert f(webui.COUNT, "American")(7.0) == "7"
+    assert f(webui.RESULT, "American") is None
+
+
+def test_table_values_and_colors():
+    import webui
+
+    assert webui.odds_value(2.3, "American") == 130.0
+    assert webui.odds_value(2.3, "Decimal") == 2.3
+    assert webui.odds_value(None, "American") is None and webui.odds_value(1.0, "Decimal") is None
+    assert webui.pct_value(0.089) == 8.9 and webui.pct_value(float("nan")) is None
+    assert webui._cell_color(webui.PCT, -0.1) == f"color: {webui.LOSS}"
+    assert webui._cell_color(webui.PCT, 3.0) == ""
+    assert webui._cell_color(webui.PCT, float("nan")) == ""
+    assert webui._cell_color(webui.RESULT, "win") == f"color: {webui.ACCENT}"
+    assert webui._cell_color(webui.RESULT, "pending") == f"color: {webui.AXIS_TEXT}"

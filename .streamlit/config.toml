@@ -34,6 +34,8 @@ linkColor = "#C6F432"                  # links stay underlined, so they differ f
 borderColor = "#26303B"
 codeBackgroundColor = "#141A21"
 dataframeHeaderBackgroundColor = "#10151B"
+dataframeHeaderTextColor = "#9AA4B2"    # muted header labels (6.9:1 on #10151B), data cells stay full contrast
+dataframeBorderColor = "#26303B"        # the same hairline as cards
 # st.info / st.warning (not used by the pages now): neutral panels, text at full contrast
 blueBackgroundColor = "#141A21"
 blueTextColor = "#F5F7FA"

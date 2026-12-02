@@ -64,11 +64,12 @@ def history_table(h: pd.DataFrame) -> pd.DataFrame:
         "Match": h["match"],
         "Pick": h["pick"],
         "Book": h["bookmaker"].map(webdata.book_name),
-        "Price": [webui.odds(p, fmt) for p in h["price"]],
-        "Fair": [webui.odds(1 / p, fmt) if pd.notna(p) and p > 0 else "–" for p in h["p_fair"]],
-        "Edge": h["ev"].map(webui.pct),
-        "Closing price": [webui.odds(p, fmt) for p in h["closing_price"]],
-        "CLV": h["clv"].map(webui.pct),
+        "Price": [webui.odds_value(p, fmt) for p in h["price"]],
+        "Fair": [webui.odds_value(1 / p, fmt) if pd.notna(p) and p > 0 else None
+                 for p in h["p_fair"]],
+        "Edge": h["ev"].map(webui.pct_value),
+        "Closing price": [webui.odds_value(p, fmt) for p in h["closing_price"]],
+        "CLV": h["clv"].map(webui.pct_value),
         "Score": [f"{a:.0f}–{b:.0f}" if pd.notna(a) and pd.notna(b) else "–"
                   for a, b in zip(h["home_goals"], h["away_goals"], strict=True)],
         "Result": h["result"].fillna("pending"),
@@ -80,12 +81,10 @@ with st.expander(f"All past value bets ({len(history)})"):
     if history.empty:
         st.caption("No value bets have been made yet.")
     else:
-        loss = f"color: {webui.LOSS}"
-        st.dataframe(history_table(history).style
-                     .map(lambda v: loss if str(v).startswith("-") else "",
-                          subset=["Edge", "CLV"])
-                     .map(lambda v: loss if v == "loss" else "", subset=["Result"]),
-                     hide_index=True, width="stretch")
+        webui.table(history_table(history),
+                    {"Price": webui.ODDS, "Fair": webui.ODDS, "Edge": webui.PCT,
+                     "Closing price": webui.ODDS, "CLV": webui.PCT, "Result": webui.RESULT},
+                    fmt, pinned="Made (UTC)")
         st.caption("Every value bet we have published, newest first, each match and outcome "
                    "once (the first time it qualified, at that price). Edge is from when it "
                    "was made; CLV compares that price with the closing sharp line.")

@@ -130,13 +130,13 @@ def details(m: pd.Series, rows: list[webdata.OutcomeRow]) -> None:
     if prices.empty:
         st.caption("No prices yet.")
     else:
-        st.dataframe(pd.DataFrame({
+        webui.table(pd.DataFrame({
             "Book": prices["book"],
-            m["home"]: [webui.odds(x, fmt) for x in prices["home"]],
-            "Draw": [webui.odds(x, fmt) for x in prices["draw"]],
-            m["away"]: [webui.odds(x, fmt) for x in prices["away"]],
+            m["home"]: [webui.odds_value(x, fmt) for x in prices["home"]],
+            "Draw": [webui.odds_value(x, fmt) for x in prices["draw"]],
+            m["away"]: [webui.odds_value(x, fmt) for x in prices["away"]],
             "Taken": [webui.age(t, board.now) for t in prices["taken_at"]],
-        }), hide_index=True, width="stretch")
+        }), {m["home"]: webui.ODDS, "Draw": webui.ODDS, m["away"]: webui.ODDS}, fmt)
 
     sub("Line movement")
     side = st.radio("Outcome", [m["home"], "Draw", m["away"]], horizontal=True,

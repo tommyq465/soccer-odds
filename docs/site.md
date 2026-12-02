@@ -254,6 +254,12 @@ Per-viewer bets can be added later without a schema change.
   `server.enableStaticServing` and `[[theme.fontFaces]]`, so the browser contacts no third party.
 - Nothing depends on color alone: a value bet is a solid lime chip tagged "value bet", a held bet an amber
   outlined chip tagged "held", and negative numbers keep their minus sign.
+- Tables share one style (`webui.table`): each column has a kind (odds, percent, money, signed money,
+  count, result) that sets how it reads (+130 / 2.30, +8.9%, $50.00, +$96.25 / −$50.00); colour only
+  for meaning (losses and negative numbers red, wins lime, pending and void grey); taller rows,
+  muted header text and #26303B borders (`.streamlit/config.toml`). A number column without gaps keeps
+  its numbers so it sorts as numbers; Streamlit draws a missing number as "None" whatever the styler
+  says, so a column with gaps is shown as right-aligned text with '–'.
 - Charts share one Altair theme (`webui.chart_theme`, used through `webui.chart`): thin marks, #26303B
   gridlines, no frame, Inter labels, legend below. The line-movement chart draws the best price as a
   white line, our fair odds as a dashed lime line, and each other book as a grey shade plus a dash

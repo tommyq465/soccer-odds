@@ -231,23 +231,72 @@ def card(m: pd.Series) -> None:
             details(m, rows)
 
 
+DAY_KEY = "matches_day"
+ALL_DAYS = "all"
+
+
+def kickoff_day(ts):
+    """The UTC date of a kickoff (kickoffs are shown in UTC on every page)."""
+    return pd.Timestamp(ts).date()
+
+
+def day_label(day, short: bool = True) -> str:
+    """'Today', 'Tomorrow', or 'Fri 5 Dec' ('Friday 5 December' when not ``short``)."""
+    today = pd.Timestamp(board.now).date()
+    d = pd.Timestamp(day)
+    if day == today:
+        return "Today"
+    if (day - today).days == 1:
+        return "Tomorrow"
+    return f"{d:%a} {d.day} {d:%b}" if short else f"{d:%A} {d.day} {d:%B}"
+
+
+def day_picker(matches: pd.DataFrame):
+    """All days, or one day with matches (with its count, every league). Returns the chosen
+    date, or None for all days."""
+    counts = matches["kickoff_utc"].map(kickoff_day).value_counts().sort_index()
+    options = [ALL_DAYS, *counts.index]
+    if st.session_state.get(DAY_KEY) not in options:  # that day has passed or has no matches
+        st.session_state[DAY_KEY] = ALL_DAYS
+    labels = {ALL_DAYS: f"All days ({len(matches)})",
+              **{d: f"{day_label(d)} ({n})" for d, n in counts.items()}}
+    choice = st.segmented_control("Day", options, key=DAY_KEY, required=True,
+                                  format_func=labels.get, label_visibility="collapsed")
+    return None if choice in (None, ALL_DAYS) else choice
+
+
+def card_grid(ms: list) -> None:
+    """Rows of two cards (one column on a phone; row by row keeps kickoff order)."""
+    for i in range(0, len(ms), 2):
+        cols = st.columns(2, gap="medium")
+        for col, m in zip(cols, ms[i:i + 2], strict=False):
+            with col:
+                card(m)
+
+
 if board.matches.empty:
     st.html(webhtml.empty("No matches", f"No matches in the next {webdata.HORIZON_DAYS} days."))
 else:
+    chosen = day_picker(board.matches)
     present = set(board.matches["league"])
     leagues = [c for c in webui.LEAGUES if c in present]
-    tabs = st.tabs([webui.league_name(c) for c in leagues])
+    # the same tabs whatever the day, so picking a day keeps the open league
+    tabs = st.tabs([webui.league_name(c) for c in leagues], key="matches_league")
     for code, tab in zip(leagues, tabs, strict=True):
         with tab:
             ms = board.matches[board.matches["league"] == code].sort_values("kickoff_utc")
-            days = ms["kickoff_utc"].map(lambda k: pd.Timestamp(k).date())
+            days = ms["kickoff_utc"].map(kickoff_day)
+            if chosen is not None:
+                ms, days = ms[days == chosen], days[days == chosen]
+                if ms.empty:
+                    st.html(webhtml.empty(
+                        f"No {webui.league_name(code)} matches {day_label(chosen).lower()}"
+                        if day_label(chosen) in ("Today", "Tomorrow")
+                        else f"No {webui.league_name(code)} matches on {day_label(chosen)}",
+                        "Pick another day above, or All days."))
+                    continue
+                card_grid([m for _, m in ms.iterrows()])
+                continue
             for day in days.unique():
-                d = pd.Timestamp(day)
-                st.html(webhtml.day_heading(f"{d:%A} {d.day} {d:%B}"))
-                today = [m for _, m in ms[days == day].iterrows()]
-                # rows of two (one column on a phone; row by row keeps kickoff order)
-                for i in range(0, len(today), 2):
-                    cols = st.columns(2, gap="medium")
-                    for col, m in zip(cols, today[i:i + 2], strict=False):
-                        with col:
-                            card(m)
+                st.html(webhtml.day_heading(day_label(day, short=False)))
+                card_grid([m for _, m in ms[days == day].iterrows()])

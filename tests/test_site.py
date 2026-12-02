@@ -610,3 +610,36 @@ def test_sharp_label_handles_a_missing_source():
     assert webui.sharp_label("odds_api:pinnacle") == "Pinnacle"
     assert webui.sharp_label(None) == "sharp"
     assert webui.sharp_label(float("nan")) == "sharp"  # was "nan" on a card
+
+
+def test_matches_day_picker_filters_the_cards(tmp_path, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    url = f"sqlite:///{(tmp_path / 'days.db').as_posix()}"
+    eng = get_engine(url)
+    create_all(eng)
+    now = datetime.now(UTC)
+    build(eng, now)
+    later = now + timedelta(days=5)
+    with session_scope(eng) as s:
+        s.add(Match(league="EPL", season="2627", kickoff_utc=later, home_id="everton",
+                    away_id="chelsea", status="scheduled"))
+    for env in ("ODDSMAKER_SITE_DATABASE_URL", "ODDSMAKER_SITE_BETS_URL",
+                "ODDSMAKER_SITE_BETS_PASSPHRASE"):
+        monkeypatch.delenv(env, raising=False)
+    at = AppTest.from_file("../app/streamlit_app.py", default_timeout=60)
+    at.secrets["database"] = {"url": url}  # never the real .streamlit/secrets.toml
+    at.run()
+    at.switch_page("views/matches.py").run()
+    assert not at.exception
+
+    def cards() -> int:
+        return " ".join(str(h.proto.body) for h in at.get("html")).count('class="of-teams"')
+
+    picker = next(b for b in at.button_group if b.options[0].startswith("All days"))
+    assert picker.options[0] == "All days (3)" and len(picker.options) >= 3
+    assert cards() == 3
+    picker.set_value(later.date()).run()
+    assert not at.exception and cards() == 1
+    page = " ".join(str(h.proto.body) for h in at.get("html"))
+    assert 'class="of-day"' not in page  # one day picked: no day heading

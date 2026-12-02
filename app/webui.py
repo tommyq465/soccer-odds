@@ -121,6 +121,20 @@ def pick_history() -> pd.DataFrame:
     return webdata.load_pick_history(engine())
 
 
+@st.cache_data(ttl=3600, show_spinner="Ranking the sportsbooks...")
+def book_ranking() -> pd.DataFrame:
+    return webdata.load_book_ranking(engine(), datetime.now(UTC))
+
+
+def cost_text(v: float | None) -> str:
+    """'$4.80' (an expected cost per $100) or 'gain $1.20' (an expected gain)."""
+    if v is None or pd.isna(v):
+        return "–"
+    if round(v, 2) == 0:
+        return "$0.00"
+    return f"${v:,.2f}" if v > 0 else f"gain ${-v:,.2f}"
+
+
 @st.cache_data(ttl=3600)
 def min_ev() -> float:
     return float(load_pricing_params().min_ev)
@@ -311,8 +325,8 @@ footer = webchrome.footer
 # Cells hold real numbers (so a column sorts as numbers) and the column kind sets the format.
 # Color carries meaning only: losses and negative numbers red, wins lime, pending / void grey.
 
-ODDS, PCT, MONEY, SIGNED_MONEY, COUNT, RESULT = (
-    "odds", "pct", "money", "signed_money", "count", "result")
+ODDS, PCT, MONEY, SIGNED_MONEY, COUNT, RESULT, COST = (
+    "odds", "pct", "money", "signed_money", "count", "result", "cost")
 RESULT_COLORS = {"win": ACCENT, "loss": LOSS, "pending": AXIS_TEXT, "void": AXIS_TEXT}
 ROW_HEIGHT = 38  # px; Streamlit's default is 35
 
@@ -331,7 +345,7 @@ def pct_value(x: float | None) -> float | None:
     return None if x is None or pd.isna(x) else round(float(x) * 100, 1)
 
 
-NUMERIC = (ODDS, PCT, MONEY, SIGNED_MONEY, COUNT)
+NUMERIC = (ODDS, PCT, MONEY, SIGNED_MONEY, COUNT, COST)
 
 
 def _formatter(kind: str | None, fmt: str):
@@ -348,6 +362,8 @@ def _formatter(kind: str | None, fmt: str):
                           else f"{'+' if v > 0 else '−'}${abs(v):,.2f}")
     if kind == COUNT:
         return lambda v: f"{v:.0f}"
+    if kind == COST:
+        return cost_text
     return None
 
 
@@ -358,14 +374,18 @@ def _cell_color(kind: str | None, v) -> str:
         return f"color: {c}" if c else ""
     if kind in (PCT, SIGNED_MONEY) and v is not None and pd.notna(v) and v < 0:
         return f"color: {LOSS}"
+    if kind == COST and v is not None and pd.notna(v) and v < 0:  # an expected gain
+        return f"color: {ACCENT}"
     return ""
 
 
 def table(df: pd.DataFrame, kinds: dict[str, str], fmt: str = "American",
-          help: dict[str, str] | None = None, pinned: str | None = None, **kwargs):
+          help: dict[str, str] | None = None, pinned: str | None = None,
+          lowest: tuple[str, ...] = (), **kwargs):
     """Every table on the site goes through here. ``kinds``: column -> ODDS | PCT | MONEY |
     SIGNED_MONEY | COUNT | RESULT (other columns are text); ``help``: column tooltips;
-    ``pinned``: a first column kept in view when scrolling sideways. Other keyword arguments
+    ``pinned``: a first column kept in view when scrolling sideways; ``lowest``: columns whose
+    lowest number is marked (bold, lime: e.g. the cheapest book). Other keyword arguments
     go to st.dataframe (key, on_select, ...); returns what it returns.
 
     A number column without gaps keeps its numbers (it sorts as numbers; the styler only sets
@@ -394,10 +414,14 @@ def table(df: pd.DataFrame, kinds: dict[str, str], fmt: str = "American",
         kind = kinds.get(c)
         if c in numbers and not numbers[c].isna().any():
             styled = styled.format(_formatter(kind, fmt), subset=[c])
-        if kind in (PCT, SIGNED_MONEY, RESULT):
+        if kind in (PCT, SIGNED_MONEY, RESULT, COST) or c in lowest:
             # color from the number (or the result text), whichever way the cell is shown
             values = numbers[c] if c in numbers else df[c]
             colors = [_cell_color(kind, v) for v in values]
+            if c in lowest and c in numbers and numbers[c].notna().any():
+                low = numbers[c].min()
+                colors = [f"color: {ACCENT}; font-weight: 700" if pd.notna(v) and v == low
+                          else col for v, col in zip(numbers[c], colors, strict=True)]
             styled = styled.apply(lambda _col, cs=colors: cs, subset=[c])
     return st.dataframe(styled, column_config=config, hide_index=True, width="stretch",
                         row_height=ROW_HEIGHT, **kwargs)

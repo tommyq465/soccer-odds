@@ -69,6 +69,8 @@ class Chip:
     marker: str | None = None  # small pill at the bottom, e.g. "edge +3.4%" or "value bet"
     fair_help: str | None = None  # tooltip on the fair odds
     prob: str | None = None  # our fair probability, e.g. "43%"
+    cost: str | None = None  # what $100 costs at the best price, e.g. "costs $2.10 per $100"
+    cost_help: str | None = None
 
 
 def chip(c: Chip) -> str:
@@ -76,6 +78,8 @@ def chip(c: Chip) -> str:
     tag = f'<div><span class="of-chip-tag">{esc(c.marker)}</span></div>' if c.marker else ""
     prob = (f'<span class="of-chip-prob of-num" title="Our fair probability">{esc(c.prob)}'
             "</span>" if c.prob else "")
+    cost = (f'<div class="of-chip-cost"{_tip(c.cost_help)}>{esc(c.cost)}</div>'
+            if c.cost else "")
     best = (f'<div class="of-chip-best">best <span class="of-num">{num(c.best)}</span></div>'
             f'<div class="of-chip-book">{esc(c.book)}</div>' if c.best
             else '<div class="of-chip-best">no Indiana</div>'
@@ -84,7 +88,7 @@ def chip(c: Chip) -> str:
             f'<div class="of-chip-label" title="{esc(c.label)}">{esc(c.label)}</div>'
             f'<div class="of-chip-fair-row"><span class="of-chip-fair of-num"'
             f'{_tip(c.fair_help or "Our fair odds")}>{num(c.fair)}</span>{prob}</div>'
-            f"{best}{tag}</div>")
+            f"{cost}{best}{tag}</div>")
 
 
 def prob_bar(parts: list[tuple[str, float]]) -> str:
@@ -115,11 +119,15 @@ def match_head(league: str, kickoff: str, home: str, away: str,
 
 
 def match_card(league: str, kickoff: str, home: str, away: str, chips: list[Chip],
-               note: str | None = None, probs: list[tuple[str, float]] | None = None) -> str:
+               note: str | None = None, probs: list[tuple[str, float]] | None = None,
+               foot: str | None = None, foot_help: str | None = None) -> str:
+    """``foot``: a small line under the chips (the cheapest book for the match)."""
     bar = prob_bar(probs) if probs else ""
+    foot_html = (f'<div class="of-card-foot"{_tip(foot_help)}>{esc(foot)}</div>'
+                 if foot and chips else "")
     body = ('<div class="of-chips">' + "".join(chip(c) for c in chips) + "</div>"
             if chips else "")
-    return match_head(league, kickoff, home, away, note) + bar + body
+    return match_head(league, kickoff, home, away, note) + bar + body + foot_html
 
 
 # --- value bet cards -------------------------------------------------------------------------

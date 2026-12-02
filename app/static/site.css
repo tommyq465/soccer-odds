@@ -105,6 +105,11 @@ hr { display: none; }  /* no stray dividers */
 .of-chip-best, .of-chip-book { font-size: 12px; line-height: 16px; color: var(--muted);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .of-chip-best { margin-top: 4px; }
+/* what $100 costs at the best price: the chip's plain-language line */
+.of-chip-cost { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--text);
+  margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.of-chip.is-value .of-chip-cost { color: var(--ink); }
+.of-card-foot { font-size: 12px; line-height: 16px; color: var(--muted); margin-top: 12px; }
 .of-chip-best .of-num { color: var(--text-2); font-weight: 600; }
 /* value bet: solid accent chip, ink text (15.0:1) */
 .of-chip.is-value { background: var(--accent); border-color: var(--accent); }

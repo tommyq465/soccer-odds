@@ -39,7 +39,7 @@ from oddsmaker.db.models import (
 )
 from oddsmaker.jobs.validate import DEFAULT_OVERROUND, OVERROUND_BOUNDS
 from oddsmaker.players import normalize_name, same_player
-from oddsmaker.pricing import my_bets
+from oddsmaker.pricing import cost, my_bets
 
 OUTCOMES = ("H", "D", "A")
 SIDES = ("home", "draw", "away")
@@ -327,6 +327,108 @@ def all_book_prices(board: Board, match_id: int) -> pd.DataFrame:
         lambda b: f"{book_name(b)} (sharp, not offered in Indiana)" if b == board.sharp
         else f"{book_name(b)} (exchange midpoint)" if b == "kalshi" else book_name(b))
     return last.sort_values("order")[["book", "taken_at", "home", "draw", "away"]]
+
+
+# --- what a bet costs (pricing/cost.py) -------------------------------------------------------
+
+RANKING_DAYS = 30  # the Sportsbooks page ranks books over the last 30 days of pulls
+
+
+def book_costs(board: Board, match_id: int) -> pd.DataFrame:
+    """Cost of a $100 bet at each Indiana book's latest price for one match, against the fair
+    probabilities the match card shows. Index: bookmaker key, in config order; columns H, D, A
+    (None where the book has no price); empty if the match has no fair price or no pull."""
+    pull = latest_pull(board, match_id)
+    if pull.empty or board.latest.empty or match_id not in board.latest.index:
+        return pd.DataFrame(columns=list(OUTCOMES))
+    probs = fair_probs(board.latest.loc[match_id])
+    rows = {}
+    for r in pull.itertuples(index=False):
+        rows[r.bookmaker] = {o: cost.cost_per_100(probs[o], getattr(r, side))
+                             for o, side in zip(OUTCOMES, SIDES, strict=True)}
+    order = [b for b in board.books if b in rows]
+    return pd.DataFrame.from_dict(rows, orient="index", columns=list(OUTCOMES)).loc[order]
+
+
+def cheapest_book(costs: pd.DataFrame) -> tuple[str, float] | None:
+    """(bookmaker, average cost per $100 over the three outcomes) of the book that is cheapest
+    across the whole match, among books pricing all three; None if none does."""
+    full = costs.dropna()
+    if full.empty:
+        return None
+    avg = full.astype(float).mean(axis=1)
+    return str(avg.idxmin()), float(avg.min())
+
+
+def board_costs(board: Board) -> tuple[float | None, float | None, int]:
+    """Over every upcoming priced outcome: (average cost per $100 across all Indiana book
+    prices, average cost at the cheapest book for each outcome, outcomes counted)."""
+    every, best = [], []
+    if board.matches.empty:
+        return None, None, 0
+    for mid in board.matches["id"].astype(int):
+        c = book_costs(board, mid)
+        if c.empty:
+            continue
+        for o in OUTCOMES:
+            col = c[o].dropna().astype(float)
+            if col.empty:
+                continue
+            every.extend(col.tolist())
+            best.append(float(col.min()))
+    if not best:
+        return None, None, 0
+    return float(np.mean(every)), float(np.mean(best)), len(best)
+
+
+def load_book_ranking(engine: Engine, now: datetime | None = None, days: int = RANKING_DAYS,
+                      root: Path = REPO_ROOT) -> pd.DataFrame:
+    """The Indiana books ranked by average cost per $100 over the last ``days`` days of Odds API
+    pulls (before kickoff). Each price is measured against our latest fair probability made at
+    or before the pull. Columns: bookmaker, book, cost, margin, prices, matches, pulls; cheapest
+    first. Books with no priced outcome in the window are left out."""
+    now = now or datetime.now(UTC)
+    _, books = load_books(root)
+    cols = ["bookmaker", "book", "cost", "margin", "prices", "matches", "pulls"]
+    since = now - timedelta(days=days)
+    with engine.connect() as conn:
+        s = _frame(conn, select(
+            OddsSnapshot.match_id, OddsSnapshot.bookmaker, OddsSnapshot.taken_at,
+            OddsSnapshot.home, OddsSnapshot.draw, OddsSnapshot.away, Match.kickoff_utc).join(
+            Match, Match.id == OddsSnapshot.match_id).where(
+            OddsSnapshot.source == "odds_api", OddsSnapshot.bookmaker.in_(books),
+            OddsSnapshot.kind.in_(("opening", "pre_close")), OddsSnapshot.taken_at >= since,
+            OddsSnapshot.taken_at <= now))
+        s = s[s["taken_at"] < s["kickoff_utc"]] if not s.empty else s
+        ids = sorted({int(i) for i in s["match_id"]}) if not s.empty else []
+        p = _frame(conn, select(Prediction.match_id, Prediction.created_at, Prediction.p_final_h,
+                                Prediction.p_final_d, Prediction.p_final_a).where(
+            Prediction.match_id.in_(ids), Prediction.created_at <= now))
+    s = _in_bounds(s)
+    if s.empty or p.empty:
+        return pd.DataFrame(columns=cols)
+    # our latest fair probabilities at or before each pull (no later knowledge)
+    s = pd.merge_asof(s.sort_values("taken_at"), p.sort_values("created_at"),
+                      left_on="taken_at", right_on="created_at", by="match_id",
+                      direction="backward").dropna(subset=["p_final_h"])
+    if s.empty:
+        return pd.DataFrame(columns=cols)
+    long = pd.concat([
+        pd.DataFrame({"bookmaker": s["bookmaker"], "match_id": s["match_id"],
+                      "taken_at": s["taken_at"],
+                      "cost": [cost.cost_per_100(q, d) for q, d in zip(
+                          s[f"p_final_{o.lower()}"], s[side], strict=True)]})
+        for o, side in zip(OUTCOMES, SIDES, strict=True)], ignore_index=True).dropna()
+    s = s.assign(margin=[cost.margin(h, d, a) for h, d, a in zip(
+        s["home"], s["draw"], s["away"], strict=True)])
+    out = []
+    for b, g in long.groupby("bookmaker"):
+        snaps = s[s["bookmaker"] == b]
+        out.append({"bookmaker": b, "book": book_name(b), "cost": float(g["cost"].mean()),
+                    "margin": float(snaps["margin"].mean()), "prices": len(g),
+                    "matches": int(g["match_id"].nunique()),
+                    "pulls": int(snaps[["match_id", "taken_at"]].drop_duplicates().shape[0])})
+    return pd.DataFrame(out, columns=cols).sort_values(["cost", "book"], ignore_index=True)
 
 
 def line_history(board: Board, match_id: int, outcome: str) -> pd.DataFrame:

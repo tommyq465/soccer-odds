@@ -292,7 +292,8 @@ def test_every_page_renders_with_footer(tmp_path, monkeypatch):
     at.secrets["bets_database"] = {"url": url}
     at.run()
     for page in ("views/home.py", "views/value_bets.py", "views/matches.py",
-                 "views/track_record.py", "views/my_bets.py", "views/how_it_works.py"):
+                 "views/sportsbooks.py", "views/track_record.py", "views/my_bets.py",
+                 "views/how_it_works.py"):
         at.switch_page(page).run()
         assert not at.exception, (page, at.exception)
         assert not at.error, (page, [e.value for e in at.error])  # caught page errors
@@ -643,3 +644,74 @@ def test_matches_day_picker_filters_the_cards(tmp_path, monkeypatch):
     assert not at.exception and cards() == 1
     page = " ".join(str(h.proto.body) for h in at.get("html"))
     assert 'class="of-day"' not in page  # one day picked: no day heading
+
+
+
+# --- what a bet costs (pricing/cost.py, webdata.book_costs / load_book_ranking) -----------------
+
+def test_cost_per_100_math():
+    from oddsmaker.pricing import cost
+
+    assert cost.cost_per_100(0.5, 1.9) == pytest.approx(5.0)  # -(0.95 - 1) * 100
+    assert cost.cost_per_100(0.25, 3.8) == pytest.approx(5.0)
+    assert cost.cost_per_100(0.5, 2.0) == pytest.approx(0.0)  # a fair price costs nothing
+    # a value bet: the price beats our fair odds, so it is an expected gain (negative cost)
+    assert cost.cost_per_100(0.42, 2.50) == pytest.approx(-5.0)
+    for p, d in ((None, 2.0), (0.5, None), (0.0, 2.0), (1.0, 2.0), (0.5, 1.0),
+                 (float("nan"), 2.0), (0.5, float("inf"))):
+        assert cost.cost_per_100(p, d) is None
+    assert cost.margin(2.0, 2.0, 2.0) == pytest.approx(0.5)
+    assert cost.margin(1.9, 3.5, 4.2) == pytest.approx(1 / 1.9 + 1 / 3.5 + 1 / 4.2 - 1)
+    assert cost.margin(1.0, 3.5, 4.2) is None and cost.margin(None, 2, 2) is None
+
+
+def test_book_costs_and_cheapest_book(board):
+    b, ids = board
+    c = webdata.book_costs(b, ids["m1"])
+    # latest pull: FanDuel 2.50/3.40/3.00 and DraftKings 2.25/3.60/3.10 (BetMGM out of
+    # bounds); fair 0.42/0.28/0.30
+    assert list(c.index) == ["draftkings", "fanduel"]  # config order
+    assert c.loc["fanduel"].tolist() == pytest.approx([-5.0, 4.8, 10.0])  # H is a gain
+    assert c.loc["draftkings"].tolist() == pytest.approx([5.5, -0.8, 7.0])
+    book, avg = webdata.cheapest_book(c)
+    assert book == "fanduel" and avg == pytest.approx((-5.0 + 4.8 + 10.0) / 3)
+    assert webdata.cheapest_book(c.iloc[0:0]) is None
+
+
+def test_board_costs_average_every_price_and_the_cheapest(board):
+    b, _ = board
+    avg_all, avg_best, n = webdata.board_costs(b)
+    # m2 (fair 0.48/0.27/0.25, FanDuel 2.2/3.4/3.8): -5.6, 8.2, 5.0
+    every = [-5.0, 5.5, 4.8, -0.8, 10.0, 7.0, -5.6, 8.2, 5.0]
+    best = [-5.0, -0.8, 7.0, -5.6, 8.2, 5.0]
+    assert n == 6
+    assert avg_all == pytest.approx(sum(every) / len(every))
+    assert avg_best == pytest.approx(sum(best) / len(best))
+
+
+def test_book_ranking_uses_the_fair_price_of_each_pull(engine):
+    build(engine, NOW)
+    r = webdata.load_book_ranking(engine, NOW).set_index("bookmaker")
+    assert list(r.index) == ["fanduel", "draftkings"]  # cheapest first; BetMGM out of bounds
+    # FanDuel's older pull (2.60/3.40/3.00) is judged by the older fair price (0.40/0.29/0.31)
+    older = [-4.0, 1.4, 7.0]
+    assert r.loc["fanduel", "cost"] == pytest.approx(
+        (sum(older) + sum([-5.0, 4.8, 10.0]) + sum([-5.6, 8.2, 5.0])) / 9)
+    assert (r.loc["fanduel", "prices"], r.loc["fanduel", "matches"],
+            r.loc["fanduel", "pulls"]) == (9, 2, 3)
+    assert r.loc["draftkings", "cost"] == pytest.approx((5.5 - 0.8 + 7.0) / 3)
+    assert r.loc["fanduel", "book"] == "FanDuel"
+    assert r.loc["draftkings", "margin"] == pytest.approx(1 / 2.25 + 1 / 3.6 + 1 / 3.1 - 1)
+    # nothing in the window: an empty ranking, not an error
+    assert webdata.load_book_ranking(engine, NOW + timedelta(days=60)).empty
+
+
+def test_cost_text():
+    import webui
+
+    assert webui.cost_text(4.8) == "$4.80"
+    assert webui.cost_text(-1.2) == "gain $1.20"
+    assert webui.cost_text(0.001) == "$0.00" and webui.cost_text(None) == "–"
+    assert webui._formatter(webui.COST, "American")(-3.0) == "gain $3.00"
+    assert webui._cell_color(webui.COST, -3.0) == f"color: {webui.ACCENT}"
+    assert webui._cell_color(webui.COST, 3.0) == ""

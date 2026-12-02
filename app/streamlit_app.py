@@ -51,6 +51,7 @@ pages = [
     st.Page(VIEWS / "home.py", title="Home", icon=":material/home:", default=True),
     st.Page(VIEWS / "value_bets.py", title="Value bets", icon=":material/paid:"),
     st.Page(VIEWS / "matches.py", title="Matches", icon=":material/sports_soccer:"),
+    st.Page(VIEWS / "sportsbooks.py", title="Sportsbooks", icon=":material/storefront:"),
     st.Page(VIEWS / "track_record.py", title="Track record", icon=":material/monitoring:"),
     st.Page(VIEWS / "my_bets.py", title="My bets", icon=":material/receipt_long:"),
     st.Page(VIEWS / "how_it_works.py", title="How it works", icon=":material/help:"),

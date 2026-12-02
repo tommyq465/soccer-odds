@@ -7,6 +7,7 @@ import streamlit as st
 import webdata
 import webhtml
 import webui
+from oddsmaker.pricing import cost
 
 webui.header("Matches", "Our fair odds against the best legal Indiana price for every match "
              f"in the next {webdata.HORIZON_DAYS} days.")
@@ -46,8 +47,41 @@ def chips(rows: list[webdata.OutcomeRow], fair_help: str) -> list[webhtml.Chip]:
             label=r.label, fair=webui.odds(1 / r.p_fair, fmt),
             best=webui.odds(r.best[0], fmt) if r.best else None,
             book=webdata.book_name(r.best[1]) if r.best else None, state=state, marker=marker,
-            fair_help=fair_help, prob=f"{r.p_fair:.0%}"))
+            fair_help=fair_help, prob=f"{r.p_fair:.0%}",
+            cost=chip_cost(r), cost_help=COST_HELP if r.best else None))
     return out
+
+
+COST_HELP = ("What a $100 bet at the best Indiana price costs on average if our fair odds "
+             "are right: −(fair probability × decimal price − 1) × $100. A gain means the price "
+             "is better than our fair odds.")
+
+
+def chip_cost(r: webdata.OutcomeRow) -> str | None:
+    """'costs $2.10 per $100' at the best price, or 'gains $3.40 per $100'."""
+    if not r.best:
+        return None
+    c = cost.cost_per_100(r.p_fair, r.best[0])
+    if c is None:
+        return None
+    if round(c, 2) == 0:
+        return "costs $0.00 per $100"
+    return f"costs ${c:,.2f} per $100" if c > 0 else f"gains ${-c:,.2f} per $100"
+
+
+def cost_table(m: pd.Series) -> None:
+    """Every Indiana book's cost of a $100 bet on each outcome; the cheapest per outcome marked."""
+    c = webdata.book_costs(board, int(m["id"]))
+    sub("What a $100 bet costs", COST_HELP + " The cheapest book for each outcome is marked.")
+    if c.empty:
+        st.caption("No Indiana prices yet.")
+        return
+    names = {"H": m["home"], "D": "Draw", "A": m["away"]}
+    df = pd.DataFrame({"Book": [webdata.book_name(b) for b in c.index],
+                       **{names[o]: c[o].astype(float).to_numpy() for o in c.columns}})
+    webui.table(df, {names[o]: webui.COST for o in c.columns}, fmt,
+                lowest=tuple(names[o] for o in c.columns))
+    st.caption("Averages if our fair odds are right; any single bet wins or loses its stake.")
 
 
 def edge_line(rows: list[webdata.OutcomeRow]) -> None:
@@ -128,6 +162,7 @@ def injury_list(team_id: str, team: str, cutoff) -> None:
 def details(m: pd.Series, rows: list[webdata.OutcomeRow]) -> None:
     mid = int(m["id"])
     edge_line(rows)
+    cost_table(m)
     why_this_price(m)
     prices = webdata.all_book_prices(board, mid)
     sub("Every book's latest price")
@@ -230,8 +265,13 @@ def card(m: pd.Series) -> None:
             note = None
         fair_help = f"Our fair odds: the {sharp} price, margin removed; taken {taken_ago}."
         probs = [(r.label, r.p_fair) for r in rows]
+        cheap = webdata.cheapest_book(webdata.book_costs(board, mid))
+        foot = (f"Cheapest book for this match: {webdata.book_name(cheap[0])}, "
+                f"{webui.cost_text(cheap[1])} per $100 on average" if cheap else None)
         st.html(webhtml.match_card(**head, chips=chips(rows, fair_help), note=note,
-                                   probs=probs))
+                                   probs=probs, foot=foot,
+                                   foot_help="Averaged over home, draw and away; see Details "
+                                             "for every book."))
         with st.expander("Details"):
             details(m, rows)
 

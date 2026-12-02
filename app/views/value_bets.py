@@ -18,6 +18,7 @@ n_held = int(board.picks["held"].sum()) if not board.picks.empty else 0
 n_priced = sum(int(m) in board.latest.index for m in board.matches["id"]) \
     if not board.matches.empty else 0
 t = webdata.last_update(board)
+avg_all, avg_best, n_costed = webdata.board_costs(board)
 
 st.html(webhtml.tiles([
     webhtml.Tile("Value bets now", str(len(bets)),
@@ -25,6 +26,12 @@ st.html(webhtml.tiles([
     webhtml.Tile("Matches priced", str(n_priced),
                  help=f"Matches in the next {webdata.HORIZON_DAYS} days with a fair price",
                  sub=f"of {len(board.matches)} in the next {webdata.HORIZON_DAYS} days"),
+    webhtml.Tile("Cost per $100", webui.cost_text(avg_all),
+                 "What a $100 bet costs on average if our fair odds are right, over every "
+                 f"Indiana price on the {n_costed} priced outcomes of upcoming matches: "
+                 "−(fair probability × decimal price − 1) × $100. See Sportsbooks for each "
+                 "book.", sub=(f"{webui.cost_text(avg_best)} at the cheapest book"
+                               if avg_best is not None else None)),
     webhtml.Tile("Last updated", webui.age(t, board.now) if t is not None else "–",
                  sub=webui.updated_text().split(" (")[0] if t is not None else None),
 ]))

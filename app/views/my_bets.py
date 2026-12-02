@@ -14,13 +14,24 @@ import pandas as pd
 import streamlit as st
 from sqlalchemy.exc import SQLAlchemyError
 
+import betcharts
 import betstore
 import webchrome
 import webdata
 import webhtml
 import webui
 from oddsmaker.config import LEAGUES
-from oddsmaker.pricing.my_bets import Summary, breakdown, parse_odds, summarize
+from oddsmaker.pricing.my_bets import (
+    MIN_CHART_BETS,
+    ROLLING_CLV,
+    Summary,
+    band_breakdown,
+    breakdown,
+    parse_odds,
+    profit_curve,
+    rolling_clv,
+    summarize,
+)
 from oddsmaker.pricing.odds import decimal_to_american, format_american
 
 UNLOCK_KEY = "my_bets_unlocked"
@@ -216,7 +227,74 @@ def breakdown_table(by: str, name: str, title: str, what: str, drill: bool = Fal
             log_table(chosen)
 
 
+# --- charts ----------------------------------------------------------------------------------
+
+def card(title: str, what: str):
+    """A bordered card with a heading and one line on what it shows; use as a context."""
+    box = st.container(border=True)
+    box.html(f'<div class="of-section" style="margin-top:0">{webhtml.esc(title)}</div>')
+    box.caption(what)
+    return box
+
+
+def too_few(n: int, what: str) -> None:
+    st.caption(f"Shows from {MIN_CHART_BETS} {what}; so far {n}.")
+
+
+def charts() -> None:
+    settled = s.wins + s.losses
+    curve = profit_curve(bets)
+    roll = rolling_clv(bets)
+    left, right = st.columns(2, gap="medium")
+    with left, card("Profit over time", "Running profit of settled bets by date placed; the "
+                    "dashed line is what our edge expected (edge × stake when placed)."):
+        if settled < MIN_CHART_BETS:
+            too_few(settled, "settled bets")
+        else:
+            webui.chart(betcharts.profit_chart(curve, bets))
+            if missing := int((~curve["has_edge"]).sum()):
+                st.caption(f"{missing} bet{'s' * (missing != 1)} without our fair price "
+                           "(placed after kickoff) count as 0 expected.")
+    with right, card("CLV per bet", f"One dot per bet with a closing line; the line is the "
+                     f"average of the last {ROLLING_CLV}."):
+        if len(roll) < MIN_CHART_BETS:
+            too_few(len(roll), "bets with a closing line")
+        else:
+            webui.chart(betcharts.clv_chart(roll, bets))
+    left, right = st.columns(2, gap="medium")
+    with left, card("ROI and CLV by book", "ROI and average CLV per sportsbook; the label "
+                    "counts all its bets."):
+        if settled < MIN_CHART_BETS:
+            too_few(settled, "settled bets")
+        else:
+            t = breakdown(bets, "book")
+            for field, title in (("roi", "ROI"), ("clv_mean", "average CLV")):
+                c = betcharts.book_bars(t, field, title)
+                if c is None:
+                    st.caption(f"No book has {title} yet.")
+                else:
+                    webui.chart(c)
+    with right, card("By odds range", "American price when placed: favorites are shorter "
+                     "than +100."):
+        if settled < MIN_CHART_BETS:
+            too_few(settled, "settled bets")
+        else:
+            t = band_breakdown(bets)
+            table = pd.DataFrame({
+                "Odds range": t["key"],
+                "Bets": t["bets"],
+                "W–L": [f"{w}–{lo}" for w, lo in zip(t["wins"], t["losses"], strict=True)],
+                "ROI": t["roi"].map(webui.pct),
+                "Avg CLV": t["clv_mean"].map(webui.pct),
+            })
+            st.dataframe(table.style.map(neg_style, subset=["ROI", "Avg CLV"]),
+                         hide_index=True, width="stretch",
+                         column_config={"Odds range": st.column_config.Column(width="medium")})
+
+
 if not bets.empty:
+    webui.section("Charts")
+    charts()
     breakdown_table("book", "Book", "By book", "One row per sportsbook you placed bets with.",
                     drill=True)
     breakdown_table("league_name", "League", "By league", "One row per league of the matches "

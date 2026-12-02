@@ -46,7 +46,7 @@ select = ["E", "F", "I", "UP", "B"]
 
 [tool.ruff.lint.isort]
 # the website's modules (app/ is on sys.path when Streamlit or pytest runs them)
-known-first-party = ["oddsmaker", "betstore", "check_pages", "freshness", "webchrome", "webdata", "webhtml", "webui"]
+known-first-party = ["oddsmaker", "betcharts", "betstore", "check_pages", "freshness", "webchrome", "webdata", "webhtml", "webui"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

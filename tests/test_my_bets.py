@@ -353,3 +353,111 @@ def test_page_is_locked_then_logs_and_deletes_a_bet(tmp_path, monkeypatch):
     assert not at.exception
     assert not page_problems(at)
     assert betstore.list_bets(eng, betstore.OWNER)["id"].tolist() == [earlier]
+
+
+# --- chart numbers ---------------------------------------------------------------------------
+
+def _chart_bets(rows) -> pd.DataFrame:
+    """rows: (id, hours after T0 placed, stake, price, edge, result, clv)."""
+    t0 = datetime(2026, 11, 1, 12, tzinfo=UTC)
+    df = pd.DataFrame(rows, columns=["id", "h", "stake", "price", "edge", "result", "clv"])
+    df["placed_at"] = [t0 + timedelta(hours=h) for h in df["h"]]
+    df["profit"] = [my_bets.profit_of(r, s, p)
+                    for r, s, p in zip(df["result"], df["stake"], df["price"], strict=True)]
+    return df
+
+
+def test_profit_curve_expected_is_running_edge_times_stake():
+    bets = _chart_bets([
+        (3, 5, 10.0, 2.5, 0.05, "loss", None),  # placed second
+        (1, 0, 20.0, 2.0, 0.10, "win", 0.04),  # placed first
+        (2, 5, 40.0, 3.0, None, "win", None),  # same time as id 3, no fair price: 0 expected
+        (4, 6, 50.0, 2.2, 0.08, "void", None),  # void: not in the curve
+        (5, 7, 30.0, 2.2, 0.20, None, None),  # pending: not in the curve
+    ])
+    c = my_bets.profit_curve(bets)
+    assert c["id"].tolist() == [1, 2, 3]  # placed_at, then id
+    assert c["expected"].tolist() == pytest.approx([2.0, 0.0, 0.5])
+    assert c["cum_expected"].tolist() == pytest.approx([2.0, 2.0, 2.5])
+    assert c["cum_profit"].tolist() == pytest.approx([20.0, 100.0, 90.0])
+    assert c["has_edge"].tolist() == [True, False, True]
+    assert my_bets.profit_curve(bets[bets["result"].isna()]).empty
+
+
+def test_rolling_clv_averages_the_last_window_bets():
+    clvs = [0.10, -0.02, 0.04, 0.00, 0.06, -0.08, 0.03, 0.01, 0.05, -0.01, 0.07, 0.02]
+    rows = [(i + 1, i, 10.0, 2.0, 0.05, "win", c) for i, c in enumerate(clvs)]
+    rows.append((99, 1.5, 10.0, 2.0, 0.05, "loss", None))  # no closing line: left out
+    r = my_bets.rolling_clv(_chart_bets(rows))
+    assert r["n"].tolist() == list(range(1, 13))
+    assert r["id"].tolist() == list(range(1, 13))
+    assert r["rolling"].iloc[0] == pytest.approx(0.10)  # one bet: its own CLV
+    assert r["rolling"].iloc[2] == pytest.approx((0.10 - 0.02 + 0.04) / 3)
+    assert r["rolling"].iloc[9] == pytest.approx(np.mean(clvs[:10]))
+    assert r["rolling"].iloc[11] == pytest.approx(np.mean(clvs[2:12]))  # the last 10 only
+    assert my_bets.rolling_clv(_chart_bets([(1, 0, 10.0, 2.0, 0.1, None, None)])).empty
+
+
+@pytest.mark.parametrize(("american", "band"), [
+    (-120, 0), (-101, 0), (100, 1), (249, 1), (250, 2), (600, 2),
+])
+def test_odds_bands(american, band):
+    price = my_bets.parse_odds(str(american), "American")
+    assert my_bets.odds_band(price) == my_bets.ODDS_BANDS[band][0]
+
+
+def test_band_breakdown_keeps_band_order():
+    bets = _chart_bets([(1, 0, 10.0, 4.0, None, "loss", -0.02),
+                        (2, 1, 10.0, 1.8, None, "win", 0.03),
+                        (3, 2, 10.0, 1.5, None, "win", None)]).assign(book="x")
+    t = my_bets.band_breakdown(bets)
+    assert t["key"].tolist() == [my_bets.ODDS_BANDS[0][0], my_bets.ODDS_BANDS[2][0]]
+    assert t["wins"].tolist() == [2, 0] and t["roi"].iloc[1] == pytest.approx(-1.0)
+
+
+@pytest.mark.parametrize("settled", [4, 6])
+def test_page_charts_need_five_settled_bets(tmp_path, monkeypatch, settled):
+    from streamlit.testing.v1 import AppTest
+
+    url = f"sqlite:///{(tmp_path / 'charts.db').as_posix()}"
+    eng = get_engine(url)
+    create_all(eng)
+    now = datetime.now(UTC)
+    teams = [(f"t{i}", f"Team {i}") for i in range(2 * settled)]
+    with session_scope(eng) as s:
+        s.add_all([Team(id=t, name=n, league="EPL") for t, n in teams])
+        s.flush()
+        for i in range(settled):
+            kick = now - timedelta(days=settled - i)
+            s.add(Match(id=i + 1, league="EPL", season="2627", kickoff_utc=kick,
+                        home_id=teams[2 * i][0], away_id=teams[2 * i + 1][0],
+                        status="finished", home_goals=i % 2, away_goals=0))
+            s.flush()
+            s.add_all([_pred(i + 1, kick - timedelta(hours=10), 0.45, 0.28, 0.27),
+                       _snap(i + 1, "pinnacle", kick - timedelta(hours=1), PIN_CLOSE)])
+    for i in range(settled):
+        betstore.add_bet(eng, betstore.OWNER, match_id=i + 1, outcome="H",
+                         bookmaker="fanduel", price=2.3 + i / 10, stake=10.0,
+                         placed_at=now - timedelta(days=settled - i, hours=5), now=now,
+                         books=("fanduel",))
+    for env in ("ODDSMAKER_SITE_DATABASE_URL", "ODDSMAKER_SITE_BETS_URL",
+                "ODDSMAKER_SITE_BETS_PASSPHRASE"):
+        monkeypatch.delenv(env, raising=False)
+    at = AppTest.from_file("../app/streamlit_app.py", default_timeout=60)
+    at.secrets["database"] = {"url": url}  # never the real .streamlit/secrets.toml
+    at.secrets["bets_database"] = {"url": url}
+    at.secrets["bets"] = {"passphrase": "letmein-long-enough"}
+    at.run()
+    at.switch_page("views/my_bets.py").run()
+    at.text_input[0].input("letmein-long-enough")
+    at.button[0].click().run()
+    assert not at.exception and not page_problems(at)
+    charts = at.get("vega_lite_chart")
+    notes = [c.value for c in at.caption if c.value.startswith("Shows from 5 ")]
+    if settled < my_bets.MIN_CHART_BETS:
+        assert len(charts) == 0 and len(notes) == 4
+        assert len(at.dataframe) == 3  # 2 breakdowns + the log; no odds-range table
+    else:
+        # profit, CLV, ROI by book, CLV by book; plus the odds-range table
+        assert len(charts) == 4 and not notes
+        assert len(at.dataframe) == 4

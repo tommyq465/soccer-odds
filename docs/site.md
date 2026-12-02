@@ -227,6 +227,13 @@ Per-viewer bets can be added later without a schema change.
   stake × (price − 1) or −stake. ROI = profit / stake on wins and losses.
 - times: "placed at" is entered and shown in the browser's time zone and stored in UTC; kickoffs stay
   in UTC as on every page.
+- charts (`app/betcharts.py`, numbers from `pricing/my_bets.py`), between the summary tiles and the
+  breakdowns, each shown only with at least 5 bets behind it (a one-line note otherwise): profit
+  over time (running profit of won and lost bets by date placed, with a dashed expected-profit line,
+  the running sum of edge × stake when placed, 0 for a bet with no fair price); CLV per bet (one dot
+  per bet with a closing line and the average of the last 10); ROI and average CLV by book; and a
+  table by odds range (shorter than +100, +100 to +250, +250 or longer). Lime for actual results,
+  grey for expected, red only for negative values.
 
 ## Design notes
 

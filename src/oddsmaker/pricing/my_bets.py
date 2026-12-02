@@ -216,3 +216,71 @@ def breakdown(bets: pd.DataFrame, by: str) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=cols).sort_values(["bets", "key"],
                                                         ascending=[False, True],
                                                         ignore_index=True)
+
+
+# --- charts (the page draws these; numbers only here) ----------------------------------------
+
+MIN_CHART_BETS = 5  # a chart shows only with at least this many settled bets behind it
+ROLLING_CLV = 10  # the CLV chart's rolling average covers the last this many bets
+# (label, lowest decimal price, below this decimal price): American shorter than +100, +100 up
+# to +250, and +250 or longer. +100 = 2.0 and +250 = 3.5 in decimal.
+ODDS_BANDS = (("Favorites (shorter than +100)", 1.0, 2.0),
+              ("+100 to +250", 2.0, 3.5),
+              ("+250 or longer", 3.5, float("inf")))
+
+
+def _in_order(bets: pd.DataFrame) -> pd.DataFrame:
+    return bets.sort_values(["placed_at", "id"], kind="stable", ignore_index=True)
+
+
+def profit_curve(bets: pd.DataFrame) -> pd.DataFrame:
+    """Won and lost bets in the order placed, with the running profit and the running expected
+    profit (each bet's edge × stake when it was placed; 0 for a bet with no edge, i.e. placed
+    after kickoff or before our first price). Voids and pending bets are left out, as in ROI.
+    Columns: placed_at, id, profit, expected, has_edge, cum_profit, cum_expected."""
+    cols = ["placed_at", "id", "profit", "expected", "has_edge", "cum_profit", "cum_expected"]
+    s = bets[bets["result"].isin(("win", "loss"))]
+    if s.empty:
+        return pd.DataFrame(columns=cols)
+    s = _in_order(s)
+    edge = pd.to_numeric(s["edge"], errors="coerce")
+    out = pd.DataFrame({
+        "placed_at": s["placed_at"], "id": s["id"],
+        "profit": s["profit"].astype(float),
+        "expected": (edge * s["stake"].astype(float)).fillna(0.0),
+        "has_edge": edge.notna(),
+    })
+    out["cum_profit"] = out["profit"].cumsum().round(2)
+    out["cum_expected"] = out["expected"].cumsum()
+    return out[cols]
+
+
+def rolling_clv(bets: pd.DataFrame, window: int = ROLLING_CLV) -> pd.DataFrame:
+    """Bets with a closing line in the order placed, numbered from 1, with the average CLV of
+    the last ``window`` of them (fewer for the first window - 1 bets).
+    Columns: n, placed_at, id, clv, rolling."""
+    cols = ["n", "placed_at", "id", "clv", "rolling"]
+    s = bets[pd.to_numeric(bets["clv"], errors="coerce").notna()]
+    if s.empty:
+        return pd.DataFrame(columns=cols)
+    s = _in_order(s)
+    clv = s["clv"].astype(float)
+    return pd.DataFrame({"n": range(1, len(s) + 1), "placed_at": s["placed_at"], "id": s["id"],
+                         "clv": clv, "rolling": clv.rolling(window, min_periods=1).mean()})
+
+
+def odds_band(price: float) -> str:
+    """The ODDS_BANDS label of a decimal price."""
+    for label, lo, hi in ODDS_BANDS:
+        if lo <= price < hi:
+            return label
+    return ODDS_BANDS[-1][0]
+
+
+def band_breakdown(bets: pd.DataFrame) -> pd.DataFrame:
+    """breakdown() by odds range, in ODDS_BANDS order (ranges with no bets left out)."""
+    if bets.empty:
+        return breakdown(bets, "price")
+    t = breakdown(bets.assign(band=bets["price"].astype(float).map(odds_band)), "band")
+    order = {label: i for i, (label, _, _) in enumerate(ODDS_BANDS)}
+    return t.sort_values("key", key=lambda k: k.map(order), ignore_index=True)

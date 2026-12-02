@@ -488,6 +488,7 @@ def test_html_snippets_escape_database_text():
         webhtml.items([(EVIL, [(EVIL, None)])]),
         webhtml.quote(EVIL), webhtml.label(EVIL, EVIL), webhtml.empty(EVIL, EVIL),
         webhtml.notice(EVIL), webhtml.masthead(EVIL, EVIL),
+        webhtml.prob_bar([(EVIL, 0.4), ("Draw", 0.3), (EVIL, 0.3)]), webhtml.day_heading(EVIL),
     ]
     for html_text in out:
         assert "<script" not in html_text and "<img" not in html_text
@@ -587,3 +588,25 @@ def test_table_values_and_colors():
     assert webui._cell_color(webui.PCT, float("nan")) == ""
     assert webui._cell_color(webui.RESULT, "win") == f"color: {webui.ACCENT}"
     assert webui._cell_color(webui.RESULT, "pending") == f"color: {webui.AXIS_TEXT}"
+
+
+def test_match_card_probability_bar_and_chip():
+    import webhtml
+
+    bar = webhtml.prob_bar([("Arsenal", 0.43), ("Draw", 0.26), ("Man City", 0.31)])
+    assert bar.count('class="of-pbar-seg') == 3
+    assert "flex-grow: 0.4300" in bar and "Arsenal 43%, Draw 26%, Man City 31%" in bar
+    chip = webhtml.chip(webhtml.Chip(label="Arsenal", fair="+134", best="+142",
+                                     book="FanDuel", marker="edge +3.4%", prob="43%"))
+    assert "43%" in chip and "edge +3.4%" in chip and "of-chip-tag" in chip
+    card = webhtml.match_card("12:49 UTC", "in 20 h", "Arsenal", "Man City", [],
+                              probs=[("Arsenal", 0.5), ("Draw", 0.25), ("Man City", 0.25)])
+    assert "of-pbar" in card
+
+
+def test_sharp_label_handles_a_missing_source():
+    import webui
+
+    assert webui.sharp_label("odds_api:pinnacle") == "Pinnacle"
+    assert webui.sharp_label(None) == "sharp"
+    assert webui.sharp_label(float("nan")) == "sharp"  # was "nan" on a card

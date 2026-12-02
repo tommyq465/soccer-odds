@@ -65,28 +65,48 @@ class Chip:
     fair: str  # our fair odds, formatted
     best: str | None  # best Indiana price, formatted (None: no price yet)
     book: str | None
-    state: str = ""  # "value" (solid white), "held" (outlined) or ""
-    marker: str | None = None  # small text tag, e.g. "≥ 3%" or "value bet"
+    state: str = ""  # "value" (solid lime), "held" (outlined) or ""
+    marker: str | None = None  # small pill at the bottom, e.g. "edge +3.4%" or "value bet"
     fair_help: str | None = None  # tooltip on the fair odds
+    prob: str | None = None  # our fair probability, e.g. "43%"
 
 
 def chip(c: Chip) -> str:
     state = f" is-{c.state}" if c.state in ("value", "held") else ""
-    tag = f'<span class="of-chip-tag">{esc(c.marker)}</span>' if c.marker else ""
+    tag = f'<div><span class="of-chip-tag">{esc(c.marker)}</span></div>' if c.marker else ""
+    prob = (f'<span class="of-chip-prob of-num" title="Our fair probability">{esc(c.prob)}'
+            "</span>" if c.prob else "")
     best = (f'<div class="of-chip-best">best <span class="of-num">{num(c.best)}</span></div>'
             f'<div class="of-chip-book">{esc(c.book)}</div>' if c.best
             else '<div class="of-chip-best">no Indiana</div>'
                  '<div class="of-chip-book">price yet</div>')
-    return (f'<div class="of-chip{state}"><div class="of-chip-top">'
-            f'<span class="of-chip-label">{esc(c.label)}</span>{tag}</div>'
-            f'<div class="of-chip-fair of-num"{_tip(c.fair_help or "Our fair odds")}>'
-            f"{num(c.fair)}</div>"
-            f"{best}</div>")
+    return (f'<div class="of-chip{state}">'
+            f'<div class="of-chip-label" title="{esc(c.label)}">{esc(c.label)}</div>'
+            f'<div class="of-chip-fair-row"><span class="of-chip-fair of-num"'
+            f'{_tip(c.fair_help or "Our fair odds")}>{num(c.fair)}</span>{prob}</div>'
+            f"{best}{tag}</div>")
+
+
+def prob_bar(parts: list[tuple[str, float]]) -> str:
+    """A thin bar split into our fair probabilities, in the chips' order (home, draw, away);
+    its tooltip names each part."""
+    parts = [(name, max(float(p), 0.0)) for name, p in parts]
+    total = sum(p for _, p in parts) or 1.0
+    names = ", ".join(f"{name} {p / total:.0%}" for name, p in parts)
+    segs = "".join(f'<span class="of-pbar-seg of-pbar-{i}" style="flex-grow: {p / total:.4f}">'
+                   "</span>" for i, (_, p) in enumerate(parts))
+    return (f'<div class="of-pbar" role="img" aria-label="Fair probability: {esc(names)}" '
+            f'title="Fair probability: {esc(names)}">{segs}</div>')
+
+
+def day_heading(text: str) -> str:
+    return f'<div class="of-day">{esc(text)}</div>'
 
 
 def match_head(league: str, kickoff: str, home: str, away: str,
                note: str | None = None) -> str:
-    """League and kickoff on top, then the two teams; `note` is a small line under them."""
+    """Two small labels on top (left, right), then the two teams; `note` is a small line under
+    them."""
     note_html = f'<div class="of-note">{esc(note)}</div>' if note else ""
     return (f'<div class="of-mhead"><div class="of-eyebrow"><span>{esc(league)}</span>'
             f'<span>{esc(kickoff)}</span></div>'
@@ -95,10 +115,11 @@ def match_head(league: str, kickoff: str, home: str, away: str,
 
 
 def match_card(league: str, kickoff: str, home: str, away: str, chips: list[Chip],
-               note: str | None = None) -> str:
-    body = ('<div class="of-chips">' + "".join(chip(c) for c in chips) + "</div>") if chips \
-        else ""
-    return match_head(league, kickoff, home, away, note) + body
+               note: str | None = None, probs: list[tuple[str, float]] | None = None) -> str:
+    bar = prob_bar(probs) if probs else ""
+    body = ('<div class="of-chips">' + "".join(chip(c) for c in chips) + "</div>"
+            if chips else "")
+    return match_head(league, kickoff, home, away, note) + bar + body
 
 
 # --- value bet cards -------------------------------------------------------------------------

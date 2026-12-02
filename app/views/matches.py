@@ -36,19 +36,18 @@ EDGE_HELP = ("Edge = our fair probability × the book's decimal price − 1. '�
 
 
 def chips(rows: list[webdata.OutcomeRow], fair_help: str) -> list[webhtml.Chip]:
-    """Value bet: solid white chip; held: outlined; an edge at or above MIN_EV whose sharp price
-    is too old to make it a value bet: a small text tag only."""
-    m = f"{min_ev:.0%}"
+    """Value bet: solid lime chip tagged "value bet"; held: outlined, tagged "held"; an edge at
+    or above MIN_EV whose sharp price is too old to make it a value bet: a pill with the edge."""
     out = []
     for r in rows:
         state = "held" if r.held else ("value" if r.is_pick else "")
         marker = ("held" if r.held else "value bet" if r.is_pick
-                  else f"≥ {m}" if r.value_tag else None)
+                  else f"edge {webui.pct(r.edge)}" if r.value_tag else None)
         out.append(webhtml.Chip(
             label=r.label, fair=webui.odds(1 / r.p_fair, fmt),
             best=webui.odds(r.best[0], fmt) if r.best else None,
             book=webdata.book_name(r.best[1]) if r.best else None, state=state, marker=marker,
-            fair_help=fair_help))
+            fair_help=fair_help, prob=f"{r.p_fair:.0%}"))
     return out
 
 
@@ -192,23 +191,42 @@ def why_this_price(m: pd.Series) -> None:
                            for s in lines]))
 
 
+def countdown(ts) -> str:
+    """'in 45 min', 'in 20 h', 'in 3 days', or 'kicked off'."""
+    mins = (pd.Timestamp(ts) - pd.Timestamp(board.now)).total_seconds() / 60
+    if mins <= 0:
+        return "kicked off"
+    if mins < 90:
+        return f"in {mins:.0f} min"
+    if mins < 48 * 60:
+        return f"in {mins / 60:.0f} h"
+    return f"in {mins / 1440:.0f} days"
+
+
 def card(m: pd.Series) -> None:
+    """The league is the tab and the day is the heading, so the card names only the time."""
     mid = int(m["id"])
     with st.container(border=True, key=f"mc_{mid}"):
         rows = webdata.match_card(board, m, min_ev)
-        head = dict(league=webui.league_name(m["league"]), kickoff=webui.kickoff(m["kickoff_utc"]),
-                    home=m["home"], away=m["away"])
+        head = dict(league=f"{pd.Timestamp(m['kickoff_utc']):%H:%M} UTC",
+                    kickoff=countdown(m["kickoff_utc"]), home=m["home"], away=m["away"])
         if not rows:
             st.html(webhtml.match_card(**head, chips=[], note="Not priced yet (no sharp price)."))
             return
         pred = board.latest.loc[mid]
         sharp, taken = webui.sharp_label(pred["sharp_source"]), pred["sharp_taken_at"]
         taken_ago = webui.age(taken, board.now)
-        stale = pd.isna(taken) or (
-            pd.Timestamp(board.now) - pd.Timestamp(taken)).total_seconds() > STALE_HOURS * 3600
-        note = f"Fair odds from a {sharp} price taken {taken_ago}" if stale else None
-        fair_help = f"Our fair odds: {sharp}, margin removed; price taken {taken_ago}."
-        st.html(webhtml.match_card(**head, chips=chips(rows, fair_help), note=note))
+        if pd.isna(taken):
+            note = f"Fair odds from a {sharp} price of unknown age"
+        elif (pd.Timestamp(board.now) - pd.Timestamp(taken)).total_seconds() > (
+                STALE_HOURS * 3600):
+            note = f"Fair odds from a {sharp} price taken {taken_ago}"
+        else:
+            note = None
+        fair_help = f"Our fair odds: the {sharp} price, margin removed; taken {taken_ago}."
+        probs = [(r.label, r.p_fair) for r in rows]
+        st.html(webhtml.match_card(**head, chips=chips(rows, fair_help), note=note,
+                                   probs=probs))
         with st.expander("Details"):
             details(m, rows)
 
@@ -221,10 +239,15 @@ else:
     tabs = st.tabs([webui.league_name(c) for c in leagues])
     for code, tab in zip(leagues, tabs, strict=True):
         with tab:
-            ms = [m for _, m in board.matches[board.matches["league"] == code].iterrows()]
-            # rows of two (one column on a phone; row by row keeps kickoff order when stacked)
-            for i in range(0, len(ms), 2):
-                cols = st.columns(2, gap="medium")
-                for col, m in zip(cols, ms[i:i + 2], strict=False):
-                    with col:
-                        card(m)
+            ms = board.matches[board.matches["league"] == code].sort_values("kickoff_utc")
+            days = ms["kickoff_utc"].map(lambda k: pd.Timestamp(k).date())
+            for day in days.unique():
+                d = pd.Timestamp(day)
+                st.html(webhtml.day_heading(f"{d:%A} {d.day} {d:%B}"))
+                today = [m for _, m in ms[days == day].iterrows()]
+                # rows of two (one column on a phone; row by row keeps kickoff order)
+                for i in range(0, len(today), 2):
+                    cols = st.columns(2, gap="medium")
+                    for col, m in zip(cols, today[i:i + 2], strict=False):
+                        with col:
+                            card(m)

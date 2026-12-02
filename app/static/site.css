@@ -91,12 +91,17 @@ hr { display: none; }  /* no stray dividers */
   margin-top: var(--s2); }
 .of-chip { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 12px;
   background: var(--bg); min-width: 0; }
-.of-chip-top { display: flex; justify-content: space-between; gap: 4px; align-items: baseline; }
 .of-chip-label { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--text-2);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.of-chip-tag { font-size: 12px; line-height: 16px; font-weight: 600; white-space: nowrap; }
-.of-chip-fair { font-size: 20px; line-height: 28px; font-weight: 600; color: var(--text);
-  margin-top: 4px; }
+.of-chip-fair-row { display: flex; align-items: baseline; justify-content: space-between;
+  gap: 4px; margin-top: 4px; }
+.of-chip-fair { font-size: 22px; line-height: 28px; font-weight: 650; color: var(--text);
+  letter-spacing: -0.01em; }
+.of-chip-prob { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--muted); }
+/* a small pill at the chip's foot: the edge, "value bet" or "held" */
+.of-chip-tag { display: inline-block; margin-top: var(--s1); padding: 2px 8px; font-size: 11px;
+  line-height: 16px; font-weight: 600; white-space: nowrap; color: var(--text-2);
+  border: 1px solid var(--line-strong); border-radius: 999px; }
 .of-chip-best, .of-chip-book { font-size: 12px; line-height: 16px; color: var(--muted);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .of-chip-best { margin-top: 4px; }
@@ -106,7 +111,20 @@ hr { display: none; }  /* no stray dividers */
 .of-chip.is-value * { color: var(--ink) !important; }
 /* held: outlined in the held color, which also colors its tag */
 .of-chip.is-held { border: 1.5px solid var(--held); }
-.of-chip.is-held .of-chip-tag { color: var(--held); }
+.of-chip.is-held .of-chip-tag { color: var(--held); border-color: var(--held); }
+.of-chip.is-value .of-chip-tag { border-color: var(--ink); }
+
+/* fair probability bar: one thin bar in three parts (home, draw, away), 2px gaps */
+.of-pbar { display: flex; gap: 2px; height: 6px; margin-top: 12px; }
+.of-pbar-seg { display: block; min-width: 2px; border-radius: 999px; }
+.of-pbar-0 { background: var(--text-2); }
+.of-pbar-1 { background: #6B7684; }
+.of-pbar-2 { background: #8792A0; }
+
+/* a day heading over each day's match cards */
+.of-day { font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: 0.06em;
+  text-transform: uppercase; color: var(--muted); margin: var(--s3) 0 0;
+  padding-bottom: var(--s1); border-bottom: 1px solid var(--line); }
 /* meaning color: losses and negative edge / CLV */
 .of-neg { color: var(--loss) !important; }
 
@@ -274,9 +292,8 @@ a.of-kick:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
   .of-tile-v { font-size: 20px; line-height: 28px; }
   [class*="st-key-mc_"] { padding: var(--s2) !important; }
   .of-chip { padding: var(--s1); }
-  .of-chip-top { flex-direction: column; gap: 0; }  /* tag under the name, not squeezing it */
-  .of-chip-label { max-width: 100%; }
   .of-chip-fair { font-size: 16px; line-height: 24px; }
+  .of-chip-fair-row { flex-direction: column; gap: 0; }
   .of-lines { grid-template-columns: 1fr; gap: 2px 0; }
   .of-lines .of-line-v { margin-bottom: var(--s1); }
   .of-bet { padding: var(--s2); }

@@ -181,8 +181,10 @@ def age(ts, now: datetime) -> str:
 
 
 def sharp_label(source: str | None) -> str:
-    return {"odds_api:pinnacle": "Pinnacle", "kalshi:kalshi": "Kalshi"}.get(
-        source or "", source or "sharp price")
+    """'Pinnacle' / 'Kalshi'; 'sharp' when the source is missing (read as "a sharp price")."""
+    if source is None or (not isinstance(source, str) and pd.isna(source)) or not source:
+        return "sharp"
+    return {"odds_api:pinnacle": "Pinnacle", "kalshi:kalshi": "Kalshi"}.get(source, source)
 
 
 def league_name(code: str) -> str:

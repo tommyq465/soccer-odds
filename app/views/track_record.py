@@ -35,26 +35,45 @@ if tr.settled < webdata.SMALL_SAMPLE:
                "is mostly luck; CLV is the steadier signal.")
 
 
+BAND = 0.05  # the faint "well calibrated" band: within 5 points of the diagonal
+
+
 def calibration_chart(cal: pd.DataFrame) -> None:
-    # Black/grey/white theme: a light-grey dashed diagonal under white dots
-    diag = alt.Chart(pd.DataFrame({"x": [0, 1], "y": [0, 1]})).mark_line(
-        strokeDash=[4, 4], strokeWidth=1, color="#6B7684").encode(x="x:Q", y="y:Q")
-    pts = alt.Chart(cal).mark_circle(opacity=0.9, color="#F5F7FA").encode(
-        x=alt.X("predicted:Q", title="our fair probability", scale=alt.Scale(domain=[0, 1]),
-                axis=alt.Axis(format="%")),
-        y=alt.Y("observed:Q", title="how often it happened", scale=alt.Scale(domain=[0, 1]),
-                axis=alt.Axis(format="%")),
-        size=alt.Size("n:Q", title="count", scale=alt.Scale(range=[12, 220]),
-                      legend=alt.Legend(columns=6)),
-        tooltip=[alt.Tooltip("bin:N", title="bin"),
-                 alt.Tooltip("predicted:Q", format=".1%"),
-                 alt.Tooltip("observed:Q", format=".1%"), alt.Tooltip("n:Q", title="count")])
-    webui.chart((diag + pts).properties(height=300))
+    """Our calibration curve in lime (our fair odds' color) over the dashed diagonal of
+    perfect calibration and a faint band 5 points either side; each dot is a probability bin,
+    sized by how many cases it holds."""
+    cal = cal.sort_values("predicted").assign(
+        pred_text=lambda c: c["predicted"].map(lambda v: f"{v:.0%}"),
+        obs_text=lambda c: c["observed"].map(lambda v: f"{v:.0%}"))
+    unit = alt.Scale(domain=[0, 1], nice=False)
+    x = alt.X("x:Q", title="our fair probability", scale=unit,
+              axis=alt.Axis(format="%", values=[0, 0.25, 0.5, 0.75, 1], grid=True))
+    y = alt.Y("y:Q", title="how often it happened", scale=unit,
+              axis=alt.Axis(format="%", values=[0, 0.25, 0.5, 0.75, 1]))
+    line_df = pd.DataFrame({"x": [0.0, 1.0], "y": [0.0, 1.0]})
+    xs = [0.0, BAND, 1 - BAND, 1.0]
+    band_df = pd.DataFrame({"x": xs, "lo": [max(v - BAND, 0.0) for v in xs],
+                            "hi": [min(v + BAND, 1.0) for v in xs]})
+    band = alt.Chart(band_df).mark_area(color=webui.ACCENT, opacity=0.07).encode(
+        x=x, y=alt.Y("lo:Q", scale=unit), y2="hi:Q")
+    diag = alt.Chart(line_df).mark_line(strokeDash=[4, 4], strokeWidth=1,
+                                        color="#6B7684").encode(x=x, y=y)
+    pts = cal.rename(columns={"predicted": "x", "observed": "y"})
+    base = alt.Chart(pts)
+    curve = base.mark_line(color=webui.ACCENT, strokeWidth=2).encode(x=x, y=y)
+    dots = base.mark_circle(color=webui.ACCENT, opacity=1, stroke="#0B0F14",
+                            strokeWidth=2).encode(
+        x=x, y=y, size=alt.Size("n:Q", legend=None, scale=alt.Scale(range=[40, 380])),
+        tooltip=[alt.Tooltip("obs_text:N", title="Happened"),
+                 alt.Tooltip("pred_text:N", title="We priced it at"),
+                 alt.Tooltip("n:Q", title="Cases"), alt.Tooltip("bin:N", title="Bin")])
+    webui.chart((band + diag + curve + dots).properties(height=300))
 
 
 webui.section("Calibration")
-st.caption("Things we price at 40% should happen about 40% of the time: dots on the dashed "
-           "line. Bigger dots hold more cases.")
+st.caption("Things we price at 40% should happen about 40% of the time: the lime curve "
+           "on the dashed line, inside the faint band (within 5 points). Bigger dots hold more "
+           "cases; hover one for its numbers.")
 left, right = st.columns(2, gap="large")
 with left, st.container(key="of_cal_picks"):
     st.html(webhtml.label(f"Value bets · {tr.settled} settled"))

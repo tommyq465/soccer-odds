@@ -3,8 +3,8 @@ pricing/my_bets.py; nothing is computed here but labels.
 
 Colors: lime (webui.ACCENT) for actual results, grey for expected, red (webui.LOSS) only for
 negative values; zero lines in a darker grey. Marks follow one spec: 2px lines with round ends,
-dots of 8px+ with a 2px ring in the card color, bars at most 18px with 4px rounded ends, area
-washes at about 10% opacity, horizontal hairline grid only.
+dots of 8px+ with a 2px ring in the card color, bars at most 18px with 4px rounded ends,
+gradient glows under lines (webui.fade), horizontal hairline grid only.
 """
 
 from __future__ import annotations
@@ -22,7 +22,6 @@ ACTUAL = "Actual profit"
 EXPECTED_LABEL = "Expected profit"
 BAR_ROW = 34  # px per book in the bar charts
 BAR = 18  # px bar thickness
-WASH = 0.10  # area fill opacity
 
 
 def _zero(axis: str) -> alt.Chart:
@@ -66,10 +65,11 @@ def profit_chart(curve: pd.DataFrame, bets: pd.DataFrame) -> alt.LayerChart:
     y_axis = alt.Axis(format="$,.0f", title=None)
 
     wash = alt.Chart(d)
-    above = wash.mark_area(color=webui.ACCENT, opacity=WASH, interpolate="step-after").encode(
+    # the signature glow: lime fading down to zero where you are up, red fading up where down
+    above = wash.mark_area(color=webui.fade(webui.ACCENT, 0.38), interpolate="step-after").encode(
         x=x, y=alt.Y("above:Q", axis=y_axis), y2=alt.datum(0))
-    below = wash.mark_area(color=webui.LOSS, opacity=WASH, interpolate="step-after").encode(
-        x=x, y="below:Q", y2=alt.datum(0))
+    below = wash.mark_area(color=webui.fade(webui.LOSS, 0.32, down=False),
+                           interpolate="step-after").encode(x=x, y="below:Q", y2=alt.datum(0))
 
     legend = alt.Legend(title=None, symbolType="stroke", symbolSize=300, symbolStrokeWidth=2)
     lines = alt.Chart(long).mark_line(interpolate="step-after").encode(
@@ -121,7 +121,13 @@ def clv_chart(roll: pd.DataFrame, bets: pd.DataFrame) -> alt.LayerChart:
               axis=alt.Axis(format="d", tickMinStep=1, grid=False),
               scale=alt.Scale(domain=[0.5, max(len(d), 1) + 0.5], nice=False))
     y_axis = _pct_axis(title=None)
+    d["above"] = d["rolling"].clip(lower=0)
+    d["below"] = d["rolling"].clip(upper=0)
     base = alt.Chart(d)
+    glow_up = base.mark_area(color=webui.fade(webui.ACCENT, 0.28)).encode(
+        x=x, y=alt.Y("above:Q", axis=y_axis), y2=alt.datum(0))
+    glow_down = base.mark_area(color=webui.fade(webui.LOSS, 0.28, down=False)).encode(
+        x=x, y="below:Q", y2=alt.datum(0))
     line = base.mark_line(color=webui.ACCENT, strokeWidth=2.5).encode(
         x=x, y=alt.Y("rolling:Q", axis=y_axis))
     dots = base.mark_circle(size=90, opacity=0.95, stroke=CARD, strokeWidth=2).encode(
@@ -138,7 +144,8 @@ def clv_chart(roll: pd.DataFrame, bets: pd.DataFrame) -> alt.LayerChart:
     end_text = alt.Chart(last).mark_text(align="right", dx=-2, dy=-14, color=LABEL,
                                          fontSize=12, fontWeight=600).encode(
         x=x, y="rolling:Q", text=alt.Text("avg_text:N"))
-    return (_zero("y") + line + dots + end_text + hits).properties(height=280)
+    return (glow_up + glow_down + _zero("y") + line + dots + end_text + hits
+            ).properties(height=280)
 
 
 def book_bars(table: pd.DataFrame, field: str, title: str) -> alt.LayerChart | None:
@@ -159,8 +166,12 @@ def book_bars(table: pd.DataFrame, field: str, title: str) -> alt.LayerChart | N
            alt.Tooltip("losses:Q", title="Lost"),
            alt.Tooltip("clv_n:Q", title="Bets with CLV")]
     base = alt.Chart(d)
-    bars = base.mark_bar(size=BAR, cornerRadiusEnd=4).encode(
-        y=y, color=_sign_color("value"), tooltip=tip)
+    # each bar brightens from zero to its tip: lime for positive values, red for negative
+    up = base.transform_filter("datum.value >= 0").mark_bar(
+        size=BAR, cornerRadiusEnd=4, color=webui.ramp(webui.ACCENT)).encode(y=y, tooltip=tip)
+    down = base.transform_filter("datum.value < 0").mark_bar(
+        size=BAR, cornerRadiusEnd=4, color=webui.ramp(webui.LOSS, toward_right=False)).encode(
+        y=y, tooltip=tip)
     # the value at each bar's end: right of positive bars, left of negative ones
     pos = base.transform_filter("datum.value >= 0").mark_text(
         align="left", dx=6, color=LABEL, fontSize=12).encode(
@@ -171,6 +182,7 @@ def book_bars(table: pd.DataFrame, field: str, title: str) -> alt.LayerChart | N
     # room for the labels beyond the longest bars
     lo, hi = min(d["value"].min(), 0.0), max(d["value"].max(), 0.0)
     pad = max(hi - lo, 0.02) * 0.25
-    bars = bars.encode(x=alt.X("value:Q", title=title, axis=_pct_axis(grid=True),
-                               scale=alt.Scale(domain=[lo - pad * (lo < 0), hi + pad])))
-    return (_zero("x") + bars + pos + neg).properties(height=BAR_ROW * len(d) + 40)
+    xs = alt.X("value:Q", title=title, axis=_pct_axis(grid=True),
+               scale=alt.Scale(domain=[lo - pad * (lo < 0), hi + pad]))
+    up, down = up.encode(x=xs, x2=alt.datum(0)), down.encode(x=xs, x2=alt.datum(0))
+    return (_zero("x") + up + down + pos + neg).properties(height=BAR_ROW * len(d) + 40)

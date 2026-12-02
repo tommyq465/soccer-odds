@@ -279,6 +279,26 @@ def chart_theme() -> alt.theme.ThemeConfig:
     }}
 
 
+def fade(color: str, strength: float = 0.35, down: bool = True) -> alt.Gradient:
+    """The site's signature fill: ``color`` fading to clear. ``down``: strongest at the top of
+    the mark (an area above zero); otherwise strongest at its bottom (an area below zero)."""
+    r, g, b = (int(color[i:i + 2], 16) for i in (1, 3, 5))
+    stops = [alt.GradientStop(color=f"rgba({r},{g},{b},{strength})", offset=0),
+             alt.GradientStop(color=f"rgba({r},{g},{b},0)", offset=1)]
+    return alt.Gradient(gradient="linear", stops=stops, x1=1, x2=1,
+                        y1=0 if down else 1, y2=1 if down else 0)
+
+
+def ramp(color: str, start: float = 0.3, toward_right: bool = True) -> alt.Gradient:
+    """A horizontal gradient for a bar: faint at zero, solid at the bar's tip (to the right for
+    a positive bar, to the left for a negative one)."""
+    r, g, b = (int(color[i:i + 2], 16) for i in (1, 3, 5))
+    stops = [alt.GradientStop(color=f"rgba({r},{g},{b},{start})", offset=0),
+             alt.GradientStop(color=f"rgba({r},{g},{b},1)", offset=1)]
+    return alt.Gradient(gradient="linear", stops=stops, y1=0, y2=0,
+                        x1=0 if toward_right else 1, x2=1 if toward_right else 0)
+
+
 def chart(c) -> None:
     """Every chart goes through here, with the site theme (not Streamlit's)."""
     st.altair_chart(c, width="stretch", theme=None)

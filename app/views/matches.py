@@ -15,14 +15,13 @@ min_ev = webui.min_ev()
 credits = webui.credits()
 fmt = webui.fmt()
 
-# Line-movement chart without color: the best price is a thick white line, our fair odds a
-# dashed light-grey line, and each other book a grey shade plus a dash pattern (dash varies
-# fastest, so 12 books get distinct pairs).
-BEST_STYLE = ("#F5F7FA", [1, 0], 2.0)
-FAIR_STYLE = (webui.ACCENT, [4, 3], 1.5)  # the accent
-BOOK_GREYS = ["#B3BCC7", "#8792A0", "#6B7684"]  # 9.4, 6.0 and 4.2:1 on the #0B0F14 page
-BOOK_DASHES = [[1, 0], [8, 4], [2, 3], [10, 3, 2, 3]]
+# Line movement: the best price is a bright white line and our fair odds a dashed lime line,
+# each labeled at its end; every other book is a faint grey line (its name on hover), so the
+# two lines that matter stand out.
+BEST_COLOR, FAIR_COLOR, OTHER_COLOR = "#F5F7FA", webui.ACCENT, "#6B7684"
 FAIR = "Our fair odds"
+OTHERS = "Other books"
+
 
 TRIGGER = {"status_change": "availability changed", "lineup_omission": "left out of the XI"}
 STATUS = {"out": "out", "doubtful": "doubtful"}
@@ -63,36 +62,42 @@ def movement_chart(match_id: int, outcome: str) -> None:
         st.caption("No price history yet.")
         return
     best = webdata.best_prices(board, match_id).get(outcome)
-    best_name = webdata.book_name(best[1]) if best else None
-    if best_name:
-        h = h.assign(line=h["line"].replace(best_name, f"{best_name} (best price)"))
-        best_name = f"{best_name} (best price)"
-    books = sorted(n for n in h["line"].unique() if n not in (FAIR, best_name))
-    styles = {n: (BOOK_GREYS[i % len(BOOK_GREYS)], BOOK_DASHES[i % len(BOOK_DASHES)], 1.5)
-              for i, n in enumerate(books)}
-    if FAIR in set(h["line"]):
-        styles = {FAIR: FAIR_STYLE, **styles}
-    if best_name:
-        styles = {best_name: BEST_STYLE, **styles}
-    domain = list(styles)
-    # line samples (not dots) in the legend, so the dash pattern and width show there too
+    best_book = webdata.book_name(best[1]) if best else None
+    best_role = f"Best price · {best_book}" if best_book else None
+    h = h.assign(role=[FAIR if n == FAIR else best_role if n == best_book else OTHERS
+                       for n in h["line"]],
+                 price=[webui.odds(v, fmt) for v in h["decimal"]])
+    domain = [r for r in (best_role, FAIR, OTHERS) if r in set(h["role"])]
+    look = {best_role: (BEST_COLOR, [1, 0], 2.5), FAIR: (FAIR_COLOR, [5, 4], 2),
+            OTHERS: (OTHER_COLOR, [1, 0], 1.25)}
     legend = alt.Legend(title=None, symbolType="stroke", symbolSize=300)
-    chart = alt.Chart(h).mark_line(
-        point=alt.OverlayMarkDef(size=12, filled=True), interpolate="step-after").encode(
-        x=alt.X("taken_at:T", title=None),
-        y=alt.Y("decimal:Q", title="decimal odds", scale=alt.Scale(zero=False)),
-        color=alt.Color("line:N", legend=legend, sort=domain,
-                        scale=alt.Scale(domain=domain, range=[s[0] for s in styles.values()])),
-        strokeDash=alt.StrokeDash("line:N", legend=legend, sort=domain, scale=alt.Scale(
-            domain=domain, range=[s[1] for s in styles.values()])),
-        # same field and legend in all three channels, so Vega-Lite merges them into one
-        strokeWidth=alt.StrokeWidth("line:N", legend=legend, sort=domain, scale=alt.Scale(
-            domain=domain, range=[s[2] for s in styles.values()])),
-        tooltip=[alt.Tooltip("line:N", title="line"),
-                 alt.Tooltip("taken_at:T", title="taken", format="%a %d %b %H:%M"),
-                 alt.Tooltip("decimal:Q", title="decimal", format=".2f")],
-    ).properties(height=260)
-    webui.chart(chart)
+
+    def scale(i: int) -> alt.Scale:
+        return alt.Scale(domain=domain, range=[look[r][i] for r in domain])
+
+    x = alt.X("taken_at:T", title=None,
+              axis=alt.Axis(format="%d %b %H:%M", tickCount=4, labelOverlap="greedy"))
+    y = alt.Y("decimal:Q", title="decimal odds", scale=alt.Scale(zero=False, padding=12))
+    tip = [alt.Tooltip("price:N", title="Price"), alt.Tooltip("line:N", title="Line"),
+           alt.Tooltip("taken_at:T", title="Taken", format="%a %d %b %H:%M")]
+    base = alt.Chart(h)
+    lines = base.mark_line(interpolate="step-after").encode(
+        x=x, y=y, detail="line:N",
+        color=alt.Color("role:N", sort=domain, legend=legend, scale=scale(0)),
+        strokeDash=alt.StrokeDash("role:N", sort=domain, legend=legend, scale=scale(1)),
+        strokeWidth=alt.StrokeWidth("role:N", sort=domain, legend=legend, scale=scale(2)),
+        opacity=alt.condition(alt.datum.role == OTHERS, alt.value(0.55), alt.value(1)))
+    # each price as a point to hover (a large, invisible target)
+    hits = base.mark_circle(size=300, opacity=0.001).encode(x=x, y=y, tooltip=tip)
+    # the latest best price and fair odds, labeled at the end of their lines
+    ends = h[h["role"].isin([best_role, FAIR])].groupby("role").tail(1)
+    end_dots = alt.Chart(ends).mark_circle(size=64, opacity=1, stroke="#141A21",
+                                           strokeWidth=2).encode(
+        x=x, y=y, color=alt.Color("role:N", legend=None, scale=scale(0)))
+    end_text = alt.Chart(ends).mark_text(align="right", dx=-4, dy=-12, fontSize=12,
+                                         fontWeight=600, color="#C9D1DB").encode(
+        x=x, y=y, text="price:N")
+    webui.chart((lines + end_dots + end_text + hits).properties(height=260))
 
 
 def sub(title: str, help_text: str | None = None) -> None:

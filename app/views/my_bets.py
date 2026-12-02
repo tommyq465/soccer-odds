@@ -229,6 +229,9 @@ def breakdown_table(by: str, name: str, title: str, what: str, drill: bool = Fal
 
 # --- charts ----------------------------------------------------------------------------------
 
+CHART_SCOPE_KEY = "my_bets_chart_scope"
+
+
 def card(title: str, what: str):
     """A bordered card with a heading and one line on what it shows; use as a context."""
     box = st.container(border=True)
@@ -237,49 +240,93 @@ def card(title: str, what: str):
     return box
 
 
-def too_few(n: int, what: str) -> None:
-    st.caption(f"Shows from {MIN_CHART_BETS} {what}; so far {n}.")
+def locked(n: int, what: str) -> None:
+    """In place of a chart with too few bets behind it: how far along it is, plainly."""
+    more = MIN_CHART_BETS - n
+    st.progress(min(n / MIN_CHART_BETS, 1.0),
+                text=f"{n} of {MIN_CHART_BETS} {what} so far: this chart appears after "
+                     f"{more} more.")
+
+
+def how_to_read(text: str) -> None:
+    st.caption(f"**How to read it:** {text}")
+
+
+def chart_scope() -> tuple[pd.DataFrame, str]:
+    """The league picker above the charts: all leagues together, or one league. Returns the
+    bets to chart and a label for them."""
+    present = set(bets["league"]) if not bets.empty else set()
+    options = [ALL_LEAGUES, *[c for c in LEAGUES if c in present],
+               *sorted(present - set(LEAGUES))]
+    if st.session_state.get(CHART_SCOPE_KEY) not in options:  # e.g. that league's bets deleted
+        st.session_state[CHART_SCOPE_KEY] = ALL_LEAGUES
+    choice = st.segmented_control(
+        "Show charts for", options, key=CHART_SCOPE_KEY, required=True,
+        format_func=lambda c: "All leagues" if c == ALL_LEAGUES else webui.league_name(c),
+        help="All leagues together, or only the bets on one league's matches. Only the charts "
+             "change; the tiles above and the tables below always cover every bet.")
+    if choice in (None, ALL_LEAGUES):
+        return bets, "all leagues"
+    name = webui.league_name(choice)
+    return bets[bets["league"] == choice], name
 
 
 def charts() -> None:
-    settled = s.wins + s.losses
-    curve = profit_curve(bets)
-    roll = rolling_clv(bets)
+    st.caption(f"Pick **All leagues** or one league below. Hover any dot, line or bar to see the "
+               f"bet or numbers behind it. A chart appears once it has {MIN_CHART_BETS} bets "
+               "behind it; until then its card shows how many it has.")
+    cb, scope = chart_scope()
+    cs = summarize(cb)
+    settled = cs.wins + cs.losses
+    curve = profit_curve(cb)
+    roll = rolling_clv(cb)
+    if not cb.empty:
+        st.caption(f"Charting {cs.bets} bet{'s' * (cs.bets != 1)} ({scope}): {settled} settled, "
+                   f"{cs.clv_n} with a closing line.")
     left, right = st.columns(2, gap="medium")
-    with left, card("Profit over time", "Running profit of settled bets by date placed; the "
-                    "dashed line is what our edge expected (edge × stake when placed)."):
+    with left, card("Profit over time", "Running profit of settled bets by date placed (lime), "
+                    "against what our edge expected (dashed grey: edge × stake when placed)."):
         if settled < MIN_CHART_BETS:
-            too_few(settled, "settled bets")
+            locked(settled, "settled bets")
         else:
-            webui.chart(betcharts.profit_chart(curve, bets))
+            webui.chart(betcharts.profit_chart(curve, cb))
+            how_to_read("lime above the dashed line means you have won more than the edge "
+                        "predicted (good luck so far), below it less. Over many bets the two "
+                        "should meet if the edge is real.")
             if missing := int((~curve["has_edge"]).sum()):
                 st.caption(f"{missing} bet{'s' * (missing != 1)} without our fair price "
                            "(placed after kickoff) count as 0 expected.")
-    with right, card("CLV per bet", f"One dot per bet with a closing line; the line is the "
-                     f"average of the last {ROLLING_CLV}."):
+    with right, card("CLV per bet", f"One dot per bet with a closing line (red when "
+                     f"negative); the line is the average of the last {ROLLING_CLV}."):
         if len(roll) < MIN_CHART_BETS:
-            too_few(len(roll), "bets with a closing line")
+            locked(len(roll), "bets with a closing line")
         else:
-            webui.chart(betcharts.clv_chart(roll, bets))
+            webui.chart(betcharts.clv_chart(roll, cb))
+            how_to_read("a dot above 0 means you got a better price than the market closed "
+                        "at. A line that stays above 0 is the surest early sign of a real "
+                        "edge, long before profit shows it.")
     left, right = st.columns(2, gap="medium")
     with left, card("ROI and CLV by book", "ROI and average CLV per sportsbook; the label "
                     "counts all its bets."):
         if settled < MIN_CHART_BETS:
-            too_few(settled, "settled bets")
+            locked(settled, "settled bets")
         else:
-            t = breakdown(bets, "book")
+            t = breakdown(cb, "book")
             for field, title in (("roi", "ROI"), ("clv_mean", "average CLV")):
                 c = betcharts.book_bars(t, field, title)
                 if c is None:
                     st.caption(f"No book has {title} yet.")
                 else:
                     webui.chart(c)
+            how_to_read("ROI swings with luck over few bets; average CLV is steadier, so "
+                        "trust it more when the two disagree. Hover a bar for wins, losses "
+                        "and how many bets have a closing line.")
     with right, card("By odds range", "American price when placed: favorites are shorter "
                      "than +100."):
         if settled < MIN_CHART_BETS:
-            too_few(settled, "settled bets")
+            locked(settled, "settled bets")
         else:
-            t = band_breakdown(bets)
+            t = band_breakdown(cb)
             table = pd.DataFrame({
                 "Odds range": t["key"],
                 "Bets": t["bets"],
@@ -290,11 +337,13 @@ def charts() -> None:
             st.dataframe(table.style.map(neg_style, subset=["ROI", "Avg CLV"]),
                          hide_index=True, width="stretch",
                          column_config={"Odds range": st.column_config.Column(width="medium")})
+            how_to_read("longshots (+250 or longer) win rarely, so their ROI swings the "
+                        "most; judge them by average CLV.")
 
 
+webui.section("Charts")
+charts()
 if not bets.empty:
-    webui.section("Charts")
-    charts()
     breakdown_table("book", "Book", "By book", "One row per sportsbook you placed bets with.",
                     drill=True)
     breakdown_table("league_name", "League", "By league", "One row per league of the matches "

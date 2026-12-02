@@ -417,28 +417,32 @@ def test_band_breakdown_keeps_band_order():
 
 @pytest.mark.parametrize("settled", [4, 6])
 def test_page_charts_need_five_settled_bets(tmp_path, monkeypatch, settled):
+    """``settled`` EPL bets plus 2 Serie A ones; then the charts for Serie A alone."""
     from streamlit.testing.v1 import AppTest
 
     url = f"sqlite:///{(tmp_path / 'charts.db').as_posix()}"
     eng = get_engine(url)
     create_all(eng)
     now = datetime.now(UTC)
-    teams = [(f"t{i}", f"Team {i}") for i in range(2 * settled)]
+    n = settled + 2
+    leagues = ["EPL"] * settled + ["SERIEA"] * 2
+    teams = [(f"t{i}", f"Team {i}") for i in range(2 * n)]
     with session_scope(eng) as s:
-        s.add_all([Team(id=t, name=n, league="EPL") for t, n in teams])
+        s.add_all([Team(id=t, name=nm, league=leagues[i // 2]) for i, (t, nm) in
+                   enumerate(teams)])
         s.flush()
-        for i in range(settled):
-            kick = now - timedelta(days=settled - i)
-            s.add(Match(id=i + 1, league="EPL", season="2627", kickoff_utc=kick,
+        for i in range(n):
+            kick = now - timedelta(days=n - i)
+            s.add(Match(id=i + 1, league=leagues[i], season="2627", kickoff_utc=kick,
                         home_id=teams[2 * i][0], away_id=teams[2 * i + 1][0],
                         status="finished", home_goals=i % 2, away_goals=0))
             s.flush()
             s.add_all([_pred(i + 1, kick - timedelta(hours=10), 0.45, 0.28, 0.27),
                        _snap(i + 1, "pinnacle", kick - timedelta(hours=1), PIN_CLOSE)])
-    for i in range(settled):
+    for i in range(n):
         betstore.add_bet(eng, betstore.OWNER, match_id=i + 1, outcome="H",
                          bookmaker="fanduel", price=2.3 + i / 10, stake=10.0,
-                         placed_at=now - timedelta(days=settled - i, hours=5), now=now,
+                         placed_at=now - timedelta(days=n - i, hours=5), now=now,
                          books=("fanduel",))
     for env in ("ODDSMAKER_SITE_DATABASE_URL", "ODDSMAKER_SITE_BETS_URL",
                 "ODDSMAKER_SITE_BETS_PASSPHRASE"):
@@ -452,12 +456,19 @@ def test_page_charts_need_five_settled_bets(tmp_path, monkeypatch, settled):
     at.text_input[0].input("letmein-long-enough")
     at.button[0].click().run()
     assert not at.exception and not page_problems(at)
-    charts = at.get("vega_lite_chart")
-    notes = [c.value for c in at.caption if c.value.startswith("Shows from 5 ")]
-    if settled < my_bets.MIN_CHART_BETS:
-        assert len(charts) == 0 and len(notes) == 4
-        assert len(at.dataframe) == 3  # 2 breakdowns + the log; no odds-range table
-    else:
-        # profit, CLV, ROI by book, CLV by book; plus the odds-range table
-        assert len(charts) == 4 and not notes
-        assert len(at.dataframe) == 4
+
+    def shown() -> tuple[int, int]:
+        return len(at.get("vega_lite_chart")), len(at.get("progress"))
+
+    # all leagues: 4 + 2 = 6 settled (enough), 6 + 2 = 8 (enough)
+    assert shown() == (4, 0)
+    assert len(at.dataframe) == 4  # odds-range table, 2 breakdowns, the log
+    scope = next(b for b in at.button_group if b.label == "Show charts for")
+    assert scope.options[0] == "All leagues" and len(scope.options) == 3
+    scope.set_value("EPL" if settled < my_bets.MIN_CHART_BETS else "SERIEA").run()
+    assert not at.exception
+    # one league with 4 (or 2) settled bets: every card shows its progress instead
+    assert shown() == (0, 4)
+    assert len(at.dataframe) == 3  # the tables below still cover every bet
+    progress = at.get("progress")[0].proto.text
+    assert progress.startswith(("4 of 5", "2 of 5")) and "appears after" in progress

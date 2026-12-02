@@ -70,6 +70,10 @@ hr { display: none; }  /* no stray dividers */
 .of-tile-v { font-size: 28px; line-height: 36px; font-weight: 600; color: var(--text);
   margin-top: var(--s1); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
 .of-tile-sub { font-size: 12px; line-height: 16px; color: var(--muted); margin-top: 4px; }
+/* compact row (My bets): every tile in one row on a desktop, smaller numbers */
+.of-tiles-compact { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.of-tiles-compact .of-tile { padding: 12px var(--s2); }
+.of-tiles-compact .of-tile-v { font-size: 24px; line-height: 32px; margin-top: 4px; }
 
 /* --- cards (match cards are Streamlit containers keyed "mc_" + match id; no angle brackets in this file: the sanitizer drops the whole sheet) ---------------------------- */
 [class*="st-key-mc_"] {

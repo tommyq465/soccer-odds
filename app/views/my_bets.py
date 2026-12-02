@@ -236,24 +236,26 @@ def negative(x: float | None) -> bool:
 
 
 s: Summary = summarize(bets)
+n_settled = s.wins + s.losses
+small = 0 < n_settled < webdata.SMALL_SAMPLE
 st.html(webhtml.tiles([
     webhtml.Tile("Bets", str(s.bets), sub=f"{s.pending} pending · {s.voids} void"),
     webhtml.Tile("W–L", f"{s.wins}–{s.losses}", "Settled wins and losses; voids not counted"),
-    webhtml.Tile("Total staked", money(s.staked), "Every bet, pending ones included",
-                 sub=f"{money(s.settled_staked)} on settled bets"),
+    webhtml.Tile("Staked", money(s.staked), "Every bet, pending ones included",
+                 sub=f"{money(s.settled_staked)} settled"),
     webhtml.Tile("Profit", money(s.profit, signed=True), "Settled bets only",
                  negative=s.profit < 0),
-    webhtml.Tile("ROI", webui.pct(s.roi), "Profit / amount staked on settled bets (voids "
-                 "excluded)", negative=negative(s.roi),
-                 sub=f"over {s.wins + s.losses} settled"),
-    webhtml.Tile("Average CLV", webui.pct(s.clv_mean),
+    webhtml.Tile("ROI", webui.pct(s.roi),
+                 "Profit / amount staked on settled bets (voids excluded)."
+                 + (f" Small sample: over fewer than {webdata.SMALL_SAMPLE} settled bets ROI is "
+                    "mostly luck; CLV is the steadier signal." if small else ""),
+                 negative=negative(s.roi),
+                 sub="small sample" if small else f"{n_settled} settled"),
+    webhtml.Tile("Avg CLV", webui.pct(s.clv_mean),
                  "Price you got × closing fair probability − 1, the same measure as our track "
                  "record. A bet placed after our last pre-kickoff pull has no closing line.",
-                 negative=negative(s.clv_mean), sub=f"{s.clv_n} of {s.bets} with a closing line"),
-]))
-if 0 < s.wins + s.losses < webdata.SMALL_SAMPLE:
-    st.caption(f"Small sample: {s.wins + s.losses} settled bet(s). ROI over this few bets is "
-               "mostly luck; CLV is the steadier signal.")
+                 negative=negative(s.clv_mean), sub=f"{s.clv_n} of {s.bets} with a close"),
+], compact=True))
 
 LOSS = f"color: {webui.LOSS}"
 
@@ -286,7 +288,19 @@ def log_table(df: pd.DataFrame) -> None:
     })
     st.dataframe(table.style.map(neg_style, subset=["Edge", "CLV", "Profit"])
                  .map(lambda v: LOSS if v == "loss" else "", subset=["Result"]),
-                 hide_index=True, width="stretch")
+                 hide_index=True, width="stretch", column_config=LOG_HELP)
+
+
+LOG_HELP = {
+    "Fair then": st.column_config.Column(
+        help="Our fair odds from the last prediction before you placed the bet (none for a "
+             "bet placed after kickoff)"),
+    "Edge": st.column_config.Column(help="Fair probability then × price you got − 1"),
+    "Closing fair": st.column_config.Column(
+        help="The devigged sharp price at our last pull before kickoff, taken after your bet"),
+    "CLV": st.column_config.Column(help="Price you got × closing fair probability − 1"),
+    "Result": st.column_config.Column(help="void: postponed or cancelled match, stake returned"),
+}
 
 
 BREAKDOWN_HELP = {
@@ -303,9 +317,9 @@ BREAKDOWN_HELP = {
 }
 
 
-def breakdown_table(by: str, name: str, title: str, what: str, drill: bool = False) -> None:
-    """One bordered card per breakdown: a heading, what one row is, and the table. With
-    ``drill``, clicking a row lists that row's bets under the table."""
+def breakdown_table(by: str, name: str, title: str, what: str) -> None:
+    """A small label (``what`` as its tooltip) and the table; clicking a row lists that row's
+    bets under it."""
     t = breakdown(bets, by)
     table = pd.DataFrame({
         name: t["key"],
@@ -323,23 +337,17 @@ def breakdown_table(by: str, name: str, title: str, what: str, drill: bool = Fal
     config = {c: st.column_config.Column(c, help=h, alignment="right")
               for c, h in BREAKDOWN_HELP.items()}
     config[name] = st.column_config.Column(name, help=what, pinned=True)
-    with st.container(border=True):
-        st.html(f'<div class="of-section" style="margin-top:0">{webhtml.esc(title)}</div>')
-        st.caption(what)
-        styled = table.style.map(neg_style, subset=["Profit", "ROI", "Avg CLV"])
-        if not drill:
-            st.dataframe(styled, column_config=config, hide_index=True, width="stretch")
-            return
-        st.caption("Click a row to see its bets.")
-        event = st.dataframe(styled, column_config=config, hide_index=True, width="stretch",
-                             key=f"my_bets_by_{by}", on_select="rerun",
-                             selection_mode="single-row")
-        rows = event.selection.rows
-        if rows:
-            key = t["key"].iloc[rows[0]]
-            chosen = bets[bets[by] == key]
-            st.html(webhtml.label(f"{key}: {len(chosen)} bet{'s' * (len(chosen) != 1)}"))
-            log_table(chosen)
+    st.html(webhtml.label(title, what))
+    styled = table.style.map(neg_style, subset=["Profit", "ROI", "Avg CLV"])
+    event = st.dataframe(styled, column_config=config, hide_index=True, width="stretch",
+                         key=f"my_bets_by_{by}", on_select="rerun",
+                         selection_mode="single-row")
+    rows = event.selection.rows
+    if rows and rows[0] < len(t):
+        key = t["key"].iloc[rows[0]]
+        chosen = bets[bets[by] == key]
+        st.html(webhtml.label(f"{key}: {len(chosen)} bet{'s' * (len(chosen) != 1)}"))
+        log_table(chosen)
 
 
 # --- charts ----------------------------------------------------------------------------------
@@ -379,7 +387,7 @@ def chart_scope() -> tuple[pd.DataFrame, str]:
         "Show charts for", options, key=CHART_SCOPE_KEY, required=True,
         format_func=lambda c: "All leagues" if c == ALL_LEAGUES else webui.league_name(c),
         help="All leagues together, or only the bets on one league's matches. Only the charts "
-             "change; the tiles above and the tables below always cover every bet.")
+             "change; the tiles and the other tabs always cover every bet.")
     if choice in (None, ALL_LEAGUES):
         return bets, "all leagues"
     name = webui.league_name(choice)
@@ -387,17 +395,14 @@ def chart_scope() -> tuple[pd.DataFrame, str]:
 
 
 def charts() -> None:
-    st.caption(f"Pick **All leagues** or one league below. Hover any dot, line or bar to see the "
-               f"bet or numbers behind it. A chart appears once it has {MIN_CHART_BETS} bets "
-               "behind it; until then its card shows how many it has.")
     cb, scope = chart_scope()
     cs = summarize(cb)
     settled = cs.wins + cs.losses
     curve = profit_curve(cb)
     roll = rolling_clv(cb)
-    if not cb.empty:
-        st.caption(f"Charting {cs.bets} bet{'s' * (cs.bets != 1)} ({scope}): {settled} settled, "
-                   f"{cs.clv_n} with a closing line.")
+    st.caption(f"Charting {cs.bets} bet{'s' * (cs.bets != 1)} ({scope}): {settled} settled, "
+               f"{cs.clv_n} with a closing line. Hover any dot, line or bar for details; a "
+               f"chart appears once it has {MIN_CHART_BETS} bets behind it.")
     left, right = st.columns(2, gap="medium")
     with left, card("Profit over time", "Running profit of settled bets by date placed (lime), "
                     "against what our edge expected (dashed grey: edge × stake when placed)."):
@@ -456,52 +461,56 @@ def charts() -> None:
                         "most; judge them by average CLV.")
 
 
-webui.section("Charts")
-charts()
-if not bets.empty:
-    breakdown_table("book", "Book", "By book", "One row per sportsbook you placed bets with.",
-                    drill=True)
-    breakdown_table("league_name", "League", "By league", "One row per league of the matches "
-                    "you bet on.", drill=True)
-    st.caption("Won + Lost + Void + Pending = Bets. ROI leaves out voids and pending bets; "
-               "Avg CLV counts only bets with a closing line (Bets with CLV). Hover a column "
-               "name for its definition.")
-
-
-# --- the log ---------------------------------------------------------------------------------
+# --- below the tiles: three tabs -------------------------------------------------------------
 
 def bet_label(b) -> str:
-    return (f"#{b.id} · {b.match} · {b.pick} · {webui.odds(b.price, fmt)} · "
-            f"{money(b.stake)} · {b.book}")
+    return (f"#{b.id} · {placed_text(b.placed_at)} · {b.match} · {b.pick} · "
+            f"{webui.odds(b.price, fmt)} · {money(b.stake)} · {b.book}")
 
 
-webui.section("Bets")
-if bets.empty:
-    st.html(webhtml.empty("No bets logged yet", "Bets you log below appear here."))
-else:
+def bets_tab() -> None:
+    if bets.empty:
+        st.html(webhtml.empty("No bets logged yet", "Log one in the card above."))
+        return
     log_table(bets)
-    st.caption("Fair then: our fair odds from the last prediction before you placed the bet "
-               "(none for a bet placed after kickoff). Closing fair: the devigged sharp price "
-               "at our last pull before kickoff, taken after your bet. Void: postponed or "
-               "cancelled match.")
-
-
-if not bets.empty:
-    webui.section("Edit or delete a bet")
     by_id = {int(b.id): b for b in bets.itertuples(index=False)}
-    pick = st.selectbox("Bet", list(by_id), format_func=lambda i: bet_label(by_id[i]),
-                        index=None, placeholder="Choose a bet")
-    if pick is not None:
-        b = by_id[pick]
-        out = bet_form(f"my_bets_edit_{pick}", choices, books, bet=b)
-        if out and out.get("delete"):
-            try:
-                gone = betstore.delete_bet(eng, betstore.OWNER, pick)
-            except SQLAlchemyError as exc:
-                st.error(f"Could not delete ({type(exc).__name__}).")
-            else:
-                st.session_state[FLASH_KEY] = ("Bet deleted." if gone
-                                               else "That bet was already deleted.")
-                st.rerun()
-        elif out:
-            save(betstore.update_bet, pick, done="Bet updated.", **out)
+    pick = st.selectbox("Edit or delete a bet", list(by_id), index=None,
+                        format_func=lambda i: bet_label(by_id[i]),
+                        placeholder="Choose a bet to edit or delete")
+    if pick is None:
+        return
+    with st.container(border=True):
+        out = bet_form(f"my_bets_edit_{pick}", choices, books, bet=by_id[pick])
+    if out and out.get("delete"):
+        try:
+            gone = betstore.delete_bet(eng, betstore.OWNER, pick)
+        except SQLAlchemyError as exc:
+            st.error(f"Could not delete ({type(exc).__name__}).")
+        else:
+            st.session_state[FLASH_KEY] = ("Bet deleted." if gone
+                                           else "That bet was already deleted.")
+            st.rerun()
+    elif out:
+        save(betstore.update_bet, pick, done="Bet updated.", **out)
+
+
+def breakdowns_tab() -> None:
+    if bets.empty:
+        st.html(webhtml.empty("Nothing to break down yet", "Log a bet first."))
+        return
+    st.caption("Click a row to see its bets. Hover a column name for its definition. "
+               "Won + Lost + Void + Pending = Bets.")
+    breakdown_table("book", "Book", "By book", "One row per sportsbook you placed bets with")
+    breakdown_table("league_name", "League", "By league",
+                    "One row per league of the matches you bet on")
+
+
+# Fixed labels, so the open tab stays open when the page reruns (logging, picking a league)
+tab_bets, tab_charts, tab_split = st.tabs(["Bets", "Charts", "By book & league"],
+                                          key="my_bets_tabs")
+with tab_bets:
+    bets_tab()
+with tab_charts:
+    charts()
+with tab_split:
+    breakdowns_tab()

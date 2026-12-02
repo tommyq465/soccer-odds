@@ -44,7 +44,8 @@ class Tile:
     negative: bool = False  # a negative edge / CLV: value in the loss color
 
 
-def tiles(items: list[Tile]) -> str:
+def tiles(items: list[Tile], compact: bool = False) -> str:
+    """A row of stat tiles; ``compact``: smaller tiles, all in one row on a desktop."""
     cells = []
     for t in items:
         sub = f'<div class="of-tile-sub">{esc(t.sub)}</div>' if t.sub else ""
@@ -52,7 +53,8 @@ def tiles(items: list[Tile]) -> str:
         cells.append(f'<div class="of-tile"><div class="of-label"{_tip(t.help)}>'
                      f'{esc(t.label)}</div><div class="of-tile-v{neg}">{num(t.value)}</div>'
                      f"{sub}</div>")
-    return f'<div class="of-tiles">{"".join(cells)}</div>'
+    cls = "of-tiles of-tiles-compact" if compact else "of-tiles"
+    return f'<div class="{cls}">{"".join(cells)}</div>'
 
 
 # --- match cards -----------------------------------------------------------------------------

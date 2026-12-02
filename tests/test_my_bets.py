@@ -310,7 +310,7 @@ def test_page_is_locked_then_logs_and_deletes_a_bet(tmp_path, monkeypatch):
         return " ".join(str(h.proto.body) for h in at.get("html"))
 
     # locked: no summary, no log, no forms; the footer is still there
-    assert len(at.dataframe) == 0 and "Total staked" not in page_text()
+    assert len(at.dataframe) == 0 and 'class="of-tiles' not in page_text()
     assert [t.label for t in at.text_input] == ["Passphrase"]
     assert "1-800-GAMBLER" in page_text()
     at.text_input[0].input("wrong")  # the passphrase box (in a form: set, then submit)
@@ -321,11 +321,12 @@ def test_page_is_locked_then_logs_and_deletes_a_bet(tmp_path, monkeypatch):
     at.button[0].click().run()
     assert not at.exception
     assert not page_problems(at)
-    assert "Total staked" in page_text() and len(at.dataframe) == 3  # 2 breakdowns + the log
+    assert 'class="of-tiles' in page_text() and len(at.dataframe) == 3  # 2 breakdowns + the log
+    assert [tab.label for tab in at.tabs] == ["Bets", "Charts", "By book & league"]
     # the rest of the form appears once a match is chosen
     assert not any(t.label.startswith("Odds (") for t in at.text_input)
     # the form sits at the top, above the summary tiles
-    assert page_text().index("Log a bet") < page_text().index("Total staked")
+    assert page_text().index("Log a bet") < page_text().index('class="of-tiles')
     league = next(sb for sb in at.selectbox if sb.label == "League")
     assert league.options == ["All leagues", "Premier League"]
     league.select("EPL").run()
@@ -347,7 +348,7 @@ def test_page_is_locked_then_logs_and_deletes_a_bet(tmp_path, monkeypatch):
     assert bets.iloc[0]["stake"] == 25.0 and bets.iloc[0]["outcome"] == "H"
     assert any("Bet logged" in m.value for m in at.success)
 
-    bet_box = next(sb for sb in at.selectbox if sb.label == "Bet")
+    bet_box = next(sb for sb in at.selectbox if sb.label == "Edit or delete a bet")
     bet_box.select(int(bets.iloc[0]["id"])).run()
     next(b for b in at.button if b.label == "Delete bet").click().run()
     assert betstore.list_bets(eng, betstore.OWNER).shape[0] == 2  # not confirmed yet

@@ -2,7 +2,9 @@
 pricing/my_bets.py; nothing is computed here but labels.
 
 Colors: lime (webui.ACCENT) for actual results, grey for expected, red (webui.LOSS) only for
-negative values; zero lines in a darker grey.
+negative values; zero lines in a darker grey. Marks follow one spec: 2px lines with round ends,
+dots of 8px+ with a 2px ring in the card color, bars at most 18px with 4px rounded ends, area
+washes at about 10% opacity, horizontal hairline grid only.
 """
 
 from __future__ import annotations
@@ -14,9 +16,13 @@ import webui
 
 EXPECTED = "#8792A0"  # grey: the expected-profit line (6.0:1 on the page)
 ZERO = "#6B7684"  # the zero line
+CARD = "#141A21"  # the card behind the charts: the ring around dots
+LABEL = "#C9D1DB"  # direct labels (text ink, never the series color)
 ACTUAL = "Actual profit"
 EXPECTED_LABEL = "Expected profit"
-BAR_ROW = 30  # px per book in the bar charts
+BAR_ROW = 34  # px per book in the bar charts
+BAR = 18  # px bar thickness
+WASH = 0.10  # area fill opacity
 
 
 def _zero(axis: str) -> alt.Chart:
@@ -24,9 +30,9 @@ def _zero(axis: str) -> alt.Chart:
         **{axis: "v:Q"})
 
 
-def _pct_axis() -> alt.Axis:
+def _pct_axis(**kw) -> alt.Axis:
     """Signed percent ticks, with a plain '0%' at zero."""
-    return alt.Axis(format="+%", labelExpr="datum.value == 0 ? '0%' : datum.label")
+    return alt.Axis(format="+%", labelExpr="datum.value == 0 ? '0%' : datum.label", **kw)
 
 
 def _sign_color(field: str) -> alt.Color:
@@ -34,50 +40,105 @@ def _sign_color(field: str) -> alt.Color:
     return alt.condition(f"datum.{field} < 0", alt.value(webui.LOSS), alt.value(webui.ACCENT))
 
 
+def _money(v: float) -> str:
+    return "$0" if round(v, 2) == 0 else f"{'+' if v > 0 else '−'}${abs(v):,.2f}"
+
+
 def profit_chart(curve: pd.DataFrame, bets: pd.DataFrame) -> alt.LayerChart:
-    """Running profit (lime) and running expected profit (dashed grey) by date placed."""
+    """Running profit (lime line, a lime wash above zero and a red one below) against running
+    expected profit (dashed grey), by date placed. Hovering anywhere snaps a crosshair to the
+    nearest bet and shows both totals; the final total is labeled at the line's end."""
     info = bets.set_index("id")[["match", "pick", "result"]]
     d = curve.join(info, on="id")
+    d["above"] = d["cum_profit"].clip(lower=0)
+    d["below"] = d["cum_profit"].clip(upper=0)
+    d["actual_text"] = d["cum_profit"].map(_money)
+    d["expected_text"] = d["cum_expected"].map(_money)
+    d["bet_text"] = d["profit"].map(_money)
     long = pd.concat([
         d.assign(line=ACTUAL, value=d["cum_profit"]),
         d.assign(line=EXPECTED_LABEL, value=d["cum_expected"]),
     ], ignore_index=True)
     domain = [ACTUAL, EXPECTED_LABEL]
-    legend = alt.Legend(title=None, symbolType="stroke", symbolSize=300)
-    lines = alt.Chart(long).mark_line(
-        point=alt.OverlayMarkDef(size=14, filled=True), interpolate="step-after").encode(
-        x=alt.X("placed_at:T", title="date placed"),
-        y=alt.Y("value:Q", title="cumulative profit ($)", axis=alt.Axis(format="$,.0f")),
+    x = alt.X("placed_at:T", title=None,
+              axis=alt.Axis(format="%d %b", tickCount=5, labelOverlap="greedy",
+                            labelSeparation=8))
+    y_axis = alt.Axis(format="$,.0f", title=None)
+
+    wash = alt.Chart(d)
+    above = wash.mark_area(color=webui.ACCENT, opacity=WASH, interpolate="step-after").encode(
+        x=x, y=alt.Y("above:Q", axis=y_axis), y2=alt.datum(0))
+    below = wash.mark_area(color=webui.LOSS, opacity=WASH, interpolate="step-after").encode(
+        x=x, y="below:Q", y2=alt.datum(0))
+
+    legend = alt.Legend(title=None, symbolType="stroke", symbolSize=300, symbolStrokeWidth=2)
+    lines = alt.Chart(long).mark_line(interpolate="step-after").encode(
+        x=x, y=alt.Y("value:Q", axis=y_axis),
         color=alt.Color("line:N", sort=domain, legend=legend,
                         scale=alt.Scale(domain=domain, range=[webui.ACCENT, EXPECTED])),
         strokeDash=alt.StrokeDash("line:N", sort=domain, legend=legend,
-                                  scale=alt.Scale(domain=domain, range=[[1, 0], [5, 4]])),
-        tooltip=[alt.Tooltip("placed_at:T", title="placed", format="%d %b %H:%M"),
-                 alt.Tooltip("match:N"), alt.Tooltip("pick:N"), alt.Tooltip("result:N"),
-                 alt.Tooltip("profit:Q", title="this bet", format="$,.2f"),
-                 alt.Tooltip("line:N", title="line"),
-                 alt.Tooltip("value:Q", title="running total", format="$,.2f")],
-    )
-    return (_zero("y") + lines).properties(height=280)
+                                  scale=alt.Scale(domain=domain, range=[[1, 0], [5, 4]])))
+
+    # the crosshair: the nearest bet along x, one tooltip with both totals
+    hover = alt.selection_point(fields=["id"], nearest=True, on="pointerover",
+                                clear="pointerout", encodings=["x"], empty=False)
+    catch = alt.Chart(d).mark_rule(opacity=0, strokeWidth=24).encode(
+        x=x,
+        tooltip=[alt.Tooltip("actual_text:N", title="Actual profit"),
+                 alt.Tooltip("expected_text:N", title="Expected profit"),
+                 alt.Tooltip("placed_at:T", title="Placed", format="%d %b %H:%M"),
+                 alt.Tooltip("match:N", title="Match"), alt.Tooltip("pick:N", title="Pick"),
+                 alt.Tooltip("result:N", title="Result"),
+                 alt.Tooltip("bet_text:N", title="This bet")],
+    ).add_params(hover)
+    rule = alt.Chart(d).mark_rule(color=webui.AXIS_TEXT, strokeWidth=1).encode(
+        x=x).transform_filter(hover)
+    dots = alt.Chart(long).mark_circle(size=72, opacity=1, stroke=CARD, strokeWidth=2).encode(
+        x=x, y="value:Q",
+        color=alt.Color("line:N", legend=None,
+                        scale=alt.Scale(domain=domain, range=[webui.ACCENT, EXPECTED])),
+    ).transform_filter(hover)
+
+    # the final total, at the end of the actual line
+    last = d.tail(1)
+    end_dot = alt.Chart(last).mark_circle(size=72, opacity=1, stroke=CARD, strokeWidth=2,
+                                          color=webui.ACCENT).encode(x=x, y="cum_profit:Q")
+    end_text = alt.Chart(last).mark_text(align="right", dx=-2, dy=-14, color=LABEL,
+                                         fontSize=12, fontWeight=600).encode(
+        x=x, y="cum_profit:Q", text="actual_text:N")
+
+    return (_zero("y") + above + below + lines + rule + dots + end_dot + end_text + catch
+            ).properties(height=280)
 
 
 def clv_chart(roll: pd.DataFrame, bets: pd.DataFrame) -> alt.LayerChart:
-    """One dot per bet with a closing line (lime, red when negative) and the rolling average."""
+    """One dot per bet with a closing line (lime, red when negative) and the rolling average,
+    labeled at its end."""
     d = roll.join(bets.set_index("id")[["match", "pick", "book"]], on="id")
-    x = alt.X("n:Q", title="bet, in the order placed", axis=alt.Axis(format="d", tickMinStep=1),
+    d["clv_text"] = d["clv"].map(webui.pct)
+    d["avg_text"] = d["rolling"].map(webui.pct)
+    x = alt.X("n:Q", title="bet, in the order placed",
+              axis=alt.Axis(format="d", tickMinStep=1, grid=False),
               scale=alt.Scale(domain=[0.5, max(len(d), 1) + 0.5], nice=False))
-    y_axis = _pct_axis()
+    y_axis = _pct_axis(title=None)
     base = alt.Chart(d)
-    dots = base.mark_circle(size=40, opacity=0.75).encode(
-        x=x, y=alt.Y("clv:Q", title="CLV", axis=y_axis), color=_sign_color("clv"),
-        tooltip=[alt.Tooltip("n:Q", title="bet"),
-                 alt.Tooltip("placed_at:T", title="placed", format="%d %b %H:%M"),
-                 alt.Tooltip("match:N"), alt.Tooltip("pick:N"), alt.Tooltip("book:N"),
-                 alt.Tooltip("clv:Q", title="CLV", format="+.1%"),
-                 alt.Tooltip("rolling:Q", title="rolling average", format="+.1%")])
-    line = base.mark_line(color=webui.ACCENT, strokeWidth=2).encode(
-        x=x, y=alt.Y("rolling:Q", title="CLV", axis=y_axis))
-    return (_zero("y") + dots + line).properties(height=280)
+    line = base.mark_line(color=webui.ACCENT, strokeWidth=2.5).encode(
+        x=x, y=alt.Y("rolling:Q", axis=y_axis))
+    dots = base.mark_circle(size=90, opacity=0.95, stroke=CARD, strokeWidth=2).encode(
+        x=x, y=alt.Y("clv:Q", axis=y_axis), color=_sign_color("clv"))
+    tip = [alt.Tooltip("clv_text:N", title="CLV"),
+           alt.Tooltip("avg_text:N", title=f"Average, last {min(len(d), 10)}"),
+           alt.Tooltip("n:Q", title="Bet"),
+           alt.Tooltip("placed_at:T", title="Placed", format="%d %b %H:%M"),
+           alt.Tooltip("match:N", title="Match"), alt.Tooltip("pick:N", title="Pick"),
+           alt.Tooltip("book:N", title="Book")]
+    # a hit area much bigger than the dot, so it is easy to hover
+    hits = base.mark_circle(size=600, opacity=0.001).encode(x=x, y="clv:Q", tooltip=tip)
+    last = d.tail(1)
+    end_text = alt.Chart(last).mark_text(align="right", dx=-2, dy=-14, color=LABEL,
+                                         fontSize=12, fontWeight=600).encode(
+        x=x, y="rolling:Q", text=alt.Text("avg_text:N"))
+    return (_zero("y") + line + dots + end_text + hits).properties(height=280)
 
 
 def book_bars(table: pd.DataFrame, field: str, title: str) -> alt.LayerChart | None:
@@ -91,23 +152,25 @@ def book_bars(table: pd.DataFrame, field: str, title: str) -> alt.LayerChart | N
                                                                   strict=True)]
     d["text"] = d["value"].map(webui.pct)
     order = d["label"].tolist()  # the breakdown's order: most bets first
-    y = alt.Y("label:N", sort=order, title=None, axis=alt.Axis(labelLimit=220))
-    tip = [alt.Tooltip("key:N", title="book"), alt.Tooltip("bets:Q"),
-           alt.Tooltip("wins:Q", title="won"), alt.Tooltip("losses:Q", title="lost"),
-           alt.Tooltip("text:N", title=title), alt.Tooltip("clv_n:Q", title="bets with CLV")]
+    y = alt.Y("label:N", sort=order, title=None,
+              axis=alt.Axis(labelLimit=220, grid=False, labelPadding=8))
+    tip = [alt.Tooltip("text:N", title=title), alt.Tooltip("key:N", title="Book"),
+           alt.Tooltip("bets:Q", title="Bets"), alt.Tooltip("wins:Q", title="Won"),
+           alt.Tooltip("losses:Q", title="Lost"),
+           alt.Tooltip("clv_n:Q", title="Bets with CLV")]
     base = alt.Chart(d)
-    bars = base.mark_bar(height=14, cornerRadiusEnd=2).encode(
+    bars = base.mark_bar(size=BAR, cornerRadiusEnd=4).encode(
         y=y, color=_sign_color("value"), tooltip=tip)
     # the value at each bar's end: right of positive bars, left of negative ones
     pos = base.transform_filter("datum.value >= 0").mark_text(
-        align="left", dx=6, color=webui.AXIS_TEXT, fontSize=12).encode(
+        align="left", dx=6, color=LABEL, fontSize=12).encode(
         x="value:Q", y=y, text="text:N")
     neg = base.transform_filter("datum.value < 0").mark_text(
-        align="right", dx=-6, color=webui.AXIS_TEXT, fontSize=12).encode(
+        align="right", dx=-6, color=LABEL, fontSize=12).encode(
         x="value:Q", y=y, text="text:N")
     # room for the labels beyond the longest bars
     lo, hi = min(d["value"].min(), 0.0), max(d["value"].max(), 0.0)
     pad = max(hi - lo, 0.02) * 0.25
-    bars = bars.encode(x=alt.X("value:Q", title=title, axis=_pct_axis(),
+    bars = bars.encode(x=alt.X("value:Q", title=title, axis=_pct_axis(grid=True),
                                scale=alt.Scale(domain=[lo - pad * (lo < 0), hi + pad])))
     return (_zero("x") + bars + pos + neg).properties(height=BAR_ROW * len(d) + 40)

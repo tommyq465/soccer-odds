@@ -260,8 +260,13 @@ Per-viewer bets can be added later without a schema change.
   muted header text and #26303B borders (`.streamlit/config.toml`). A number column without gaps keeps
   its numbers so it sorts as numbers; Streamlit draws a missing number as "None" whatever the styler
   says, so a column with gaps is shown as right-aligned text with '–'.
-- Charts share one Altair theme (`webui.chart_theme`, used through `webui.chart`): thin marks, #26303B
-  gridlines, no frame, Inter labels, legend below. The line-movement chart draws the best price as a
+- Charts share one Altair theme (`webui.chart_theme`, used through `webui.chart`): 2px lines with round
+  ends, dots with a ring in the page color, bars with 4px rounded ends, horizontal #26303B hairline
+  gridlines only, no frame, Inter labels, legend below, and dark card-style tooltips (`site.css`,
+  `#vg-tooltip-element`). My bets charts (`app/betcharts.py`): the profit line has a 10% lime wash above
+  zero and a red one below, a hover crosshair that snaps to the nearest bet with actual and expected
+  profit in one tooltip, and its final total labeled at the end; the CLV chart labels its rolling
+  average at the end and gives each dot a large hover area; book bars are 18px. The line-movement chart draws the best price as a
   white line, our fair odds as a dashed lime line, and each other book as a grey shade plus a dash
   pattern.
 - Custom HTML only where Streamlit has no element for it (cards, chips, tiles, labeled lines, footer);

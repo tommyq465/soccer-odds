@@ -241,7 +241,8 @@ def section(title: str, help_text: str | None = None) -> None:
     st.html(f'<div class="of-section"{tip}>{esc(title)}</div>')
 
 
-# One chart style for the whole site: thin marks, faint gridlines, no frame, Inter labels.
+# One chart style for the whole site: 2px round lines, ringed dots, rounded bar ends,
+# horizontal hairline grid, no frame, Inter labels, dark tooltips (site.css).
 GRID = "#26303B"
 AXIS_TEXT = "#9AA4B2"  # 7.6:1 on the page, 6.9:1 on a card
 ACCENT = "#C6F432"  # "our fair odds" line only
@@ -264,9 +265,15 @@ def chart_theme() -> alt.theme.ThemeConfig:
                    "titleFont": font, "labelFontSize": 12, "titleFontSize": 12,
                    "orient": "bottom", "direction": "horizontal", "columns": 3,
                    "symbolStrokeWidth": 1.5, "rowPadding": 6, "columnPadding": 16},
-        "line": {"strokeWidth": 1.5},
-        "point": {"size": 16, "filled": True},
-        "circle": {"stroke": None},
+        # horizontal hairlines only; a chart turns on its x grid where it helps (bar charts)
+        "axisX": {"grid": False},
+        "axisY": {"grid": True},
+        "line": {"strokeWidth": 2, "strokeCap": "round", "strokeJoin": "round"},
+        "point": {"size": 64, "filled": True},
+        # dots carry a ring in the page color, so they stay legible where they overlap
+        "circle": {"size": 64, "stroke": "#0B0F14", "strokeWidth": 1.5},
+        "bar": {"cornerRadiusEnd": 4},
+        "rule": {"strokeCap": "round"},
     }}
 
 

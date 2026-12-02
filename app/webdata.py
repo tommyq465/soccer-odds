@@ -698,17 +698,52 @@ def calibration(p: np.ndarray, y: np.ndarray, width: float = 0.1) -> pd.DataFram
     return pd.DataFrame(rows, columns=cols)
 
 
+def _load_picks(conn, since: datetime | None, until: datetime | None = None) -> pd.DataFrame:
+    """Value bets made from ``since`` to before ``until`` (None: no limit), the earliest pick of
+    each match + outcome only (later ticks repeat the same bet), with match, pick and p_fair
+    added."""
+    names = dict(conn.execute(select(Team.id, Team.name)).all())
+    q = (select(Pick.id, Pick.outcome, Pick.bookmaker, Pick.price, Pick.ev, Pick.stake_frac,
+                Pick.closing_price, Pick.clv, Pick.result, Prediction.match_id,
+                Prediction.created_at, Match.league, Match.kickoff_utc, Match.home_id,
+                Match.away_id, Match.home_goals, Match.away_goals)
+         .join(Prediction, Pick.prediction_id == Prediction.id)
+         .join(Match, Match.id == Prediction.match_id))
+    if since is not None:
+        q = q.where(Prediction.created_at >= since)
+    if until is not None:
+        q = q.where(Prediction.created_at < until)
+    picks = _frame(conn, q)
+    if picks.empty:
+        return picks
+    picks = (picks.sort_values(["created_at", "id"])
+             .groupby(["match_id", "outcome"]).head(1).reset_index(drop=True))
+    picks["home"] = picks["home_id"].map(names).fillna(picks["home_id"])
+    picks["away"] = picks["away_id"].map(names).fillna(picks["away_id"])
+    picks["match"] = picks["home"] + " vs " + picks["away"]
+    picks["pick"] = np.where(picks["outcome"] == "D", "Draw",
+                             np.where(picks["outcome"] == "H", picks["home"],
+                                      picks["away"]) + " to win")
+    picks["p_fair"] = (picks["ev"] + 1) / picks["price"]
+    return picks
+
+
+def load_pick_history(engine: Engine) -> pd.DataFrame:
+    """Every value bet ever made (the Value bets page's history), newest first. Picks before
+    and after the freeze are deduplicated separately, so each Track record pick is listed at
+    the same price as there."""
+    with engine.connect() as conn:
+        before, after = _load_picks(conn, None, FREEZE), _load_picks(conn, FREEZE)
+    parts = [x for x in (before, after) if not x.empty]
+    if not parts:
+        return after
+    picks = pd.concat(parts, ignore_index=True)
+    return picks.sort_values(["created_at", "id"], ascending=False, ignore_index=True)
+
+
 def load_track_record(engine: Engine, since: datetime = FREEZE) -> TrackRecord:
     with engine.connect() as conn:
-        names = dict(conn.execute(select(Team.id, Team.name)).all())
-        q = (select(Pick.id, Pick.outcome, Pick.bookmaker, Pick.price, Pick.ev, Pick.stake_frac,
-                    Pick.closing_price, Pick.clv, Pick.result, Prediction.match_id,
-                    Prediction.created_at, Match.league, Match.kickoff_utc, Match.home_id,
-                    Match.away_id, Match.home_goals, Match.away_goals)
-             .join(Prediction, Pick.prediction_id == Prediction.id)
-             .join(Match, Match.id == Prediction.match_id)
-             .where(Prediction.created_at >= since))
-        picks = _frame(conn, q)
+        picks = _load_picks(conn, since)
         fm = _frame(conn, select(Match.id, Match.kickoff_utc, Match.home_goals,
                                  Match.away_goals).where(
             Match.status == "finished", Match.kickoff_utc >= since,
@@ -717,17 +752,6 @@ def load_track_record(engine: Engine, since: datetime = FREEZE) -> TrackRecord:
                                  Prediction.p_final_h, Prediction.p_final_d,
                                  Prediction.p_final_a).where(
             Prediction.match_id.in_([int(i) for i in fm["id"]] if not fm.empty else [])))
-    if not picks.empty:
-        # the earliest pick of each match + outcome (later ticks repeat the same bet)
-        picks = (picks.sort_values(["created_at", "id"])
-                 .groupby(["match_id", "outcome"]).head(1).reset_index(drop=True))
-        picks["home"] = picks["home_id"].map(names).fillna(picks["home_id"])
-        picks["away"] = picks["away_id"].map(names).fillna(picks["away_id"])
-        picks["match"] = picks["home"] + " vs " + picks["away"]
-        picks["pick"] = np.where(picks["outcome"] == "D", "Draw",
-                                 np.where(picks["outcome"] == "H", picks["home"],
-                                          picks["away"]) + " to win")
-        picks["p_fair"] = (picks["ev"] + 1) / picks["price"]
     settled = picks[picks["result"].isin(("win", "loss"))] if not picks.empty else picks
     profit = np.where(settled["result"] == "win", settled["price"] - 1, -1.0) \
         if not settled.empty else np.array([])

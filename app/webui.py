@@ -116,6 +116,11 @@ def track_record() -> webdata.TrackRecord:
     return webdata.load_track_record(engine())
 
 
+@st.cache_data(ttl=CACHE_TTL, show_spinner="Loading past value bets...")
+def pick_history() -> pd.DataFrame:
+    return webdata.load_pick_history(engine())
+
+
 @st.cache_data(ttl=3600)
 def min_ev() -> float:
     return float(load_pricing_params().min_ev)

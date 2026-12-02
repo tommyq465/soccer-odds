@@ -222,11 +222,45 @@ def test_track_record_counts_each_pick_once_and_only_after_the_freeze(engine):
     assert tr.pick_calibration["n"].sum() == 1
 
 
+def test_pick_history_lists_every_pick_once_newest_first(engine):
+    build(engine, NOW)
+    h = webdata.load_pick_history(engine)
+    # the pre-freeze pick too; Fulham-Arsenal away twice after the freeze counts once (2.40)
+    assert len(h) == 4
+    assert h["created_at"].is_monotonic_decreasing
+    assert (h["created_at"] < webdata.FREEZE).sum() == 1
+    fa = h[(h["created_at"] >= webdata.FREEZE) & (h["pick"] == "Arsenal to win")
+           & h["result"].notna()]
+    assert fa["price"].tolist() == [2.4]
+
+
+def test_value_bets_page_has_collapsed_history(tmp_path, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    url = f"sqlite:///{(tmp_path / 'vb.db').as_posix()}"
+    eng = get_engine(url)
+    create_all(eng)
+    build(eng, datetime.now(UTC))
+    for env in ("ODDSMAKER_SITE_DATABASE_URL", "ODDSMAKER_SITE_BETS_URL",
+                "ODDSMAKER_SITE_BETS_PASSPHRASE"):
+        monkeypatch.delenv(env, raising=False)
+    at = AppTest.from_file("../app/streamlit_app.py", default_timeout=60)
+    at.secrets["database"] = {"url": url}  # never the real .streamlit/secrets.toml
+    at.run()
+    at.switch_page("views/value_bets.py").run()
+    assert not at.exception
+    [exp] = at.expander
+    assert exp.label == "All past value bets (4)"
+    assert len(exp.dataframe) == 1 and len(exp.dataframe[0].value) == 4
+    assert any("before the pricing rules were frozen" in c.value for c in exp.caption)
+
+
 def test_empty_database_gives_empty_pages(engine):
     b = webdata.load_board(engine, NOW)
     assert webdata.current_value_bets(b).empty
     tr = webdata.load_track_record(engine)
     assert tr.made == 0 and tr.flat_roi is None and tr.fair_calibration.empty
+    assert webdata.load_pick_history(engine).empty
 
 
 def test_held_rule_without_a_sharp_time_holds_on_any_news():

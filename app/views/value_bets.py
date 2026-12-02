@@ -1,5 +1,6 @@
 """Value bets: a live-status strip, then the current, unheld value bets as cards."""
 
+import pandas as pd
 import streamlit as st
 
 import webdata
@@ -51,3 +52,44 @@ else:
 if n_held:
     st.html(webhtml.notice(f"{n_held} more value bet(s) on news hold until a newer sharp "
                            "price confirms them; see Matches."))
+
+
+# --- every value bet ever made, collapsed until opened ---------------------------------------
+
+def history_table(h: pd.DataFrame) -> pd.DataFrame:
+    return pd.DataFrame({
+        "Made (UTC)": [f"{pd.Timestamp(t):%d %b %Y %H:%M}" for t in h["created_at"]],
+        "Kickoff": h["kickoff_utc"].map(webui.kickoff),
+        "League": h["league"].map(webui.league_name),
+        "Match": h["match"],
+        "Pick": h["pick"],
+        "Book": h["bookmaker"].map(webdata.book_name),
+        "Price": [webui.odds(p, fmt) for p in h["price"]],
+        "Fair": [webui.odds(1 / p, fmt) if pd.notna(p) and p > 0 else "–" for p in h["p_fair"]],
+        "Edge": h["ev"].map(webui.pct),
+        "Closing price": [webui.odds(p, fmt) for p in h["closing_price"]],
+        "CLV": h["clv"].map(webui.pct),
+        "Score": [f"{a:.0f}–{b:.0f}" if pd.notna(a) and pd.notna(b) else "–"
+                  for a, b in zip(h["home_goals"], h["away_goals"], strict=True)],
+        "Result": h["result"].fillna("pending"),
+    })
+
+
+history = webui.pick_history()
+with st.expander(f"All past value bets ({len(history)})"):
+    if history.empty:
+        st.caption("No value bets have been made yet.")
+    else:
+        loss = f"color: {webui.LOSS}"
+        st.dataframe(history_table(history).style
+                     .map(lambda v: loss if str(v).startswith("-") else "",
+                          subset=["Edge", "CLV"])
+                     .map(lambda v: loss if v == "loss" else "", subset=["Result"]),
+                     hide_index=True, width="stretch")
+        st.caption("Every value bet we have published, newest first, each match and outcome "
+                   "once (the first time it qualified, at that price). Edge is from when it "
+                   "was made; CLV compares that price with the closing sharp line.")
+        early = int((history["created_at"] < webdata.FREEZE).sum())
+        if early:
+            st.caption(f"{early} of these were made before the pricing rules were frozen on "
+                       f"{webdata.FREEZE:%d %b %Y}; Track record leaves them out.")

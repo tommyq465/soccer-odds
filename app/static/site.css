@@ -79,7 +79,6 @@ hr { display: none; }  /* no stray dividers */
 [class*="st-key-mc_"] {
   background: var(--card); border: 1px solid var(--line) !important;
   border-radius: var(--radius) !important; padding: 20px !important;
-  transition: border-color 120ms ease, background-color 120ms ease;
 }
 [class*="st-key-mc_"]:hover { border-color: var(--line-strong) !important;
   background: var(--card-hover); }
@@ -143,7 +142,7 @@ hr { display: none; }  /* no stray dividers */
 
 /* --- value bet cards ----------------------------------------------------------------------- */
 .of-bet { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
-  padding: var(--s3); margin-bottom: var(--s2); transition: border-color 120ms ease; }
+  padding: var(--s3); margin-bottom: var(--s2); }
 .of-bet:hover { border-color: var(--line-strong); }
 .of-bet-match { font-size: 16px; line-height: 24px; color: var(--text-2); margin-top: var(--s1); }
 .of-bet-pick { font-size: 28px; line-height: 36px; font-weight: 700; color: var(--text);
@@ -241,8 +240,7 @@ a[data-testid="stTopNavLink"][aria-current] *, a[data-testid="stSidebarNavLink"]
 
 .of-kicks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s2); }
 a.of-kick { display: block; background: var(--card); border: 1px solid var(--line);
-  border-radius: var(--radius); padding: var(--s2); color: var(--text); text-decoration: none;
-  transition: border-color 120ms ease, background-color 120ms ease; }
+  border-radius: var(--radius); padding: var(--s2); color: var(--text); text-decoration: none; }
 a.of-kick:hover, a.of-kick:focus-visible { border-color: var(--line-strong);
   background: var(--card-hover); color: var(--text); text-decoration: none; }
 a.of-kick:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
@@ -258,8 +256,7 @@ a.of-kick:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 /* the three page buttons (st.page_link in the "of_cta" container); Value bets solid */
 .st-key-of_cta { gap: var(--s1); margin-top: var(--s1); }
 .st-key-of_cta [data-testid="stPageLink"] a { border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm); padding: 10px var(--s2); background: transparent;
-  transition: border-color 120ms ease, background-color 120ms ease; }
+  border-radius: var(--radius-sm); padding: 10px var(--s2); background: transparent; }
 .st-key-of_cta [data-testid="stPageLink"] a:hover { border-color: var(--text);
   background: var(--card-hover); }
 .st-key-of_cta [data-testid="stPageLink"] a p { font-size: 14px; font-weight: 600;
@@ -326,3 +323,119 @@ a.of-kick:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
   padding-right: 12px !important; }
 #vg-tooltip-element table tr td.value { color: var(--text) !important; font-weight: 500; }
 #vg-tooltip-element table tr:first-child td.value { font-weight: 700; font-size: 13px; }
+
+/* --- motion -------------------------------------------------------------------------------
+   Only opacity and transform (translate) move; 150-400 ms on one easing curve (a plain
+   deceleration, no overshoot); nothing loops except the loading placeholder, which stops when
+   the page has loaded. Entrance effects apply only under html.of-enter, which
+   app/static/motion.js sets for a page visit's first run, so toggles, filters and expanders
+   (Streamlit reruns) never replay them. Everything that moves sits inside
+   prefers-reduced-motion: no-preference; with reduced motion the page shows at once. */
+:root { --ease: cubic-bezier(0.2, 0, 0, 1); --line-hi: #44525F; }
+/* --of-i and --of-f (the count-up) are registered as integers by motion.js: @property needs
+   a syntax string with angle brackets, which this file cannot hold */
+.st-key-of_motion, [data-testid="stLayoutWrapper"]:has(> .st-key-of_motion) {
+  display: none !important; }
+
+/* count-up copy of a tile value (webhtml.count_up): hidden unless the entrance is running */
+.of-tile-v { position: relative; }
+.of-cu { display: none; counter-reset: of-i var(--of-i) of-f var(--of-f); }
+.of-cu-i::after { content: counter(of-i); }
+.of-cu-f1::after { content: counter(of-f); }
+.of-cu-f2::after { content: counter(of-f, decimal-leading-zero); }
+
+/* keyboard focus: a clear ring on everything you can tab to (the mouse never shows it) */
+[data-testid="stMain"] :is(a, button, summary, [role="tab"], [role="radio"]):focus-visible,
+[data-testid="stHeader"] :is(a, button):focus-visible {
+  outline: 2px solid var(--text) !important; outline-offset: 2px; border-radius: var(--radius-sm); }
+
+/* hover layers: a lighter surface and a brighter border that fade in (opacity) under the
+   content; the card itself only moves up 2px */
+[class*="st-key-mc_"], a.of-kick, .of-bet, .of-chip { position: relative; isolation: isolate; }
+[class*="st-key-mc_"]::before, a.of-kick::before, .of-bet::before, .of-chip::before {
+  content: ""; position: absolute; inset: -1px; z-index: -1; pointer-events: none;
+  border-radius: inherit; background: var(--card-hover); border: 1px solid var(--line-hi);
+  opacity: 0; }
+.of-chip::before { background: var(--card); border-color: var(--line-strong); }
+.of-chip.is-value::before { background: #D3FB55; border-color: #D3FB55; }
+.of-chip.is-held::before { border-color: var(--held); }
+:is([class*="st-key-mc_"], a.of-kick, .of-bet):is(:hover, :focus-visible)::before,
+.of-chip:hover::before { opacity: 1; }
+/* the value chip's one-time glow (entrance only) */
+.of-chip.is-value::after { content: ""; position: absolute; inset: -1px; pointer-events: none;
+  border-radius: inherit; box-shadow: 0 0 0 3px rgba(198, 244, 50, 0.22),
+  0 0 24px 2px rgba(198, 244, 50, 0.35); opacity: 0; }
+
+/* loading placeholder: while a newly opened page is still loading, a card-shaped block sits
+   where the next content will land (only after 300 ms, so quick loads never flash it) */
+html.of-enter [data-testid="stApp"]:is([data-test-script-state="running"],
+  [data-test-script-state="initial"]) [data-testid="stMainBlockContainer"]::after {
+  content: ""; display: block; height: 168px; margin-top: var(--s2);
+  border: 1px solid var(--line); border-radius: var(--radius);
+  background:
+    linear-gradient(var(--line), var(--line)) 24px 28px / 22% 12px no-repeat,
+    linear-gradient(var(--line), var(--line)) 24px 56px / 48% 20px no-repeat,
+    linear-gradient(var(--line), var(--line)) 24px 100px / calc(33% - 32px) 44px no-repeat,
+    linear-gradient(var(--line), var(--line)) 50% 100px / calc(33% - 32px) 44px no-repeat,
+    linear-gradient(var(--line), var(--line)) calc(100% - 24px) 100px / calc(33% - 32px) 44px no-repeat,
+    var(--card);
+  animation: of-appear 1ms linear 300ms both; }
+@keyframes of-appear { from { opacity: 0; } }  /* a step, not motion: also with reduced motion */
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes of-fade { from { opacity: 0; } }
+  @keyframes of-rise { from { opacity: 0; transform: translateY(12px); } }
+  @keyframes of-drop { from { opacity: 0; transform: translateY(-4px); } }
+  @keyframes of-count { from { --of-i: 0; --of-f: 0; } }
+  @keyframes of-glow-in { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes of-glow-out { from { opacity: 1; } to { opacity: 0; } }
+  @keyframes of-shimmer { to { opacity: 0.45; } }
+
+  /* hover and focus */
+  [class*="st-key-mc_"], a.of-kick, .of-bet, .of-chip,
+  .st-key-of_cta [data-testid="stPageLink"] a, [data-testid="stMain"] [data-testid="stBaseButton-primary"],
+  [data-testid="stMain"] [data-testid="stBaseButton-secondary"],
+  [data-testid="stMain"] [data-testid="stBaseButton-primaryFormSubmit"],
+  [data-testid="stMain"] [data-testid="stBaseButton-secondaryFormSubmit"] {
+    transition: translate 200ms var(--ease); }
+  :is([class*="st-key-mc_"], a.of-kick, .of-bet)::before, .of-chip::before {
+    transition: opacity 200ms var(--ease); }
+  :is([class*="st-key-mc_"], a.of-kick, .of-bet):is(:hover, :focus-visible),
+  .st-key-of_cta [data-testid="stPageLink"] a:is(:hover, :focus-visible),
+  [data-testid="stMain"] :is([data-testid="stBaseButton-primary"],
+    [data-testid="stBaseButton-secondary"], [data-testid="stBaseButton-primaryFormSubmit"],
+    [data-testid="stBaseButton-secondaryFormSubmit"]):is(:hover, :focus-visible):not(:disabled) {
+    translate: 0 -2px; }
+
+  /* entrance: the header fades, then tiles and cards rise ~50 ms apart; every delay is
+     capped at 250 ms, so with 350 ms rises the page is fully shown by 0.6 s */
+  html.of-enter :is(.of-masthead, .of-hero) { animation: of-fade 300ms var(--ease) both; }
+  html.of-enter :is(.of-tile, .of-step, a.of-kick, .of-bet, .of-empty, .of-notice,
+    [class*="st-key-mc_"]) {
+    animation: of-rise 350ms var(--ease) both;
+    animation-delay: min(calc(100ms + var(--of-n, 0) * 50ms), 250ms); }
+  :is(.of-tile, .of-step, .of-kick, .of-bet):nth-child(2) { --of-n: 1; }
+  :is(.of-tile, .of-step, .of-kick, .of-bet):nth-child(3) { --of-n: 2; }
+  :is(.of-tile, .of-step, .of-kick, .of-bet):nth-child(n+4) { --of-n: 3; }
+  [data-testid="stColumn"]:nth-child(2) [class*="st-key-mc_"] { --of-n: 1; }
+
+  /* stat tiles count up from 0 (CSS counters); the real value takes over when the gate closes */
+  html.of-enter .of-cu { display: inline; position: absolute; left: 0; top: 0;
+    white-space: nowrap; animation: of-count 400ms var(--ease) 150ms both; }
+  html.of-enter .of-cu + .of-tv { visibility: hidden; }
+
+  /* a value chip glows once after its card has risen */
+  html.of-enter .of-chip.is-value::after {
+    animation: of-glow-in 400ms var(--ease) 450ms backwards,
+               of-glow-out 400ms var(--ease) 850ms forwards; }
+
+  /* loading placeholder: a slow, gentle pulse that ends when the page has loaded */
+  html.of-enter [data-testid="stApp"]:is([data-test-script-state="running"],
+    [data-test-script-state="initial"]) [data-testid="stMainBlockContainer"]::after {
+    animation: of-fade 300ms var(--ease) 300ms both,
+               of-shimmer 900ms ease-in-out 600ms infinite alternate; }
+
+  /* expanders ("Details" on a match card, "All past value bets"): content eases in on open */
+  [data-testid="stExpander"] details[open] [data-testid="stExpanderDetails"] {
+    animation: of-drop 250ms var(--ease) both; }
+}

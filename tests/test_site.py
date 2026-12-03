@@ -515,6 +515,35 @@ def test_stylesheet_has_no_angle_brackets():
     assert "<" not in css
 
 
+def test_motion_script_survives_the_sanitizer_and_stays_local():
+    """The same sanitizer drops a <script> whose text has '<'; and the site calls no
+    external APIs, so the entrance gate must not touch the network."""
+    from pathlib import Path
+
+    js = (Path(__file__).resolve().parents[1] / "app" / "static" / "motion.js").read_text(
+        encoding="utf-8")
+    assert "<" not in js
+    for net in ("fetch(", "XMLHttpRequest", "WebSocket", "http://", "https://", "sendBeacon"):
+        assert net not in js
+
+
+def test_tile_count_up():
+    import webhtml
+
+    # plain numbers get an aria-hidden counting copy; the real value stays as text
+    for value, i, f in (("12", 12, 0), ("$4.20", 4, 20), ("+3.1%", 3, 1), ("-$5.05", 5, 5)):
+        cu = webhtml.count_up(value)
+        assert f"--of-i: {i}; --of-f: {f}" in cu and 'aria-hidden="true"' in cu
+    assert "of-cu-f2" in webhtml.count_up("$4.20") and "of-cu-f1" in webhtml.count_up("+3.1%")
+    assert webhtml.count_up("-$5.05").startswith('<span class="of-cu"') and "−$" in \
+        webhtml.count_up("-$5.05")
+    # anything else just fades in
+    for value in ("4–3", "1,204", "35 min ago", "gain $1.20", "–", "", None):
+        assert webhtml.count_up(value) == ""
+    html = webhtml.tiles([webhtml.Tile("ROI", "-5.0%")])
+    assert '<span class="of-tv">−5.0%</span>' in html
+
+
 def test_footer_keeps_required_notices():
     import webhtml
 

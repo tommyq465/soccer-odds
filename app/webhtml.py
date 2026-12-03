@@ -8,6 +8,7 @@ styled by app/static/site.css.
 from __future__ import annotations
 
 import html
+import re
 from dataclasses import dataclass
 
 
@@ -44,6 +45,24 @@ class Tile:
     negative: bool = False  # a negative edge / CLV: value in the loss color
 
 
+_COUNTABLE = re.compile(r"([+\-]?\$?)(\d{1,6})(?:\.(\d{1,2}))?(%?)")
+
+
+def count_up(text) -> str:
+    """A decorative copy of a tile value that counts up from 0 on a page's first load (CSS
+    counters animated by site.css; shown only during the entrance, aria-hidden, so the real
+    value stays the text people read and copy). Only plain numbers like '12', '$4.20', '+3.1%'
+    or '-$5.00' count; anything else ('4–3', '1,204', '35 min ago') returns '' and just fades."""
+    m = _COUNTABLE.fullmatch("" if text is None else str(text))
+    if not m:
+        return ""
+    pre, whole, frac, suf = m.groups()
+    frac_html = f'.<span class="of-cu-f{len(frac)}"></span>' if frac else ""
+    style = f"--of-i: {int(whole)}; --of-f: {int(frac or 0)}"
+    return (f'<span class="of-cu" aria-hidden="true" style="{style}">{num(pre)}'
+            f'<span class="of-cu-i"></span>{frac_html}{esc(suf)}</span>')
+
+
 def tiles(items: list[Tile], compact: bool = False) -> str:
     """A row of stat tiles; ``compact``: smaller tiles, all in one row on a desktop."""
     cells = []
@@ -51,8 +70,8 @@ def tiles(items: list[Tile], compact: bool = False) -> str:
         sub = f'<div class="of-tile-sub">{esc(t.sub)}</div>' if t.sub else ""
         neg = " of-neg" if t.negative else ""
         cells.append(f'<div class="of-tile"><div class="of-label"{_tip(t.help)}>'
-                     f'{esc(t.label)}</div><div class="of-tile-v{neg}">{num(t.value)}</div>'
-                     f"{sub}</div>")
+                     f'{esc(t.label)}</div><div class="of-tile-v{neg}">{count_up(t.value)}'
+                     f'<span class="of-tv">{num(t.value)}</span></div>{sub}</div>')
     cls = "of-tiles of-tiles-compact" if compact else "of-tiles"
     return f'<div class="{cls}">{"".join(cells)}</div>'
 

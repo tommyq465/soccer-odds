@@ -16,10 +16,18 @@ PAGE_FAILED = ("This page could not be loaded right now. The other pages still w
                "try again in a few minutes.")
 
 
+MOTION_JS_PATH = Path(__file__).resolve().parent / "static" / "motion.js"
+
+
 def styles() -> None:
     """The one stylesheet (app/static/site.css); st.html inlines a .css file as a <style>
-    block, so it costs no extra request."""
+    block, so it costs no extra request. Then the entrance gate (app/static/motion.js), our
+    own local script that only toggles a class so entrance animations play once per page
+    visit, not on every rerun; it sits in a hidden container (.st-key-of_motion)."""
     st.html(CSS_PATH)
+    with st.container(key="of_motion"):
+        st.html(f"<script>{MOTION_JS_PATH.read_text(encoding='utf-8')}</script>",
+                unsafe_allow_javascript=True)
 
 
 _run = threading.local()  # per script run (each run has its own thread): footer drawn yet?

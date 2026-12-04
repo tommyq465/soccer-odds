@@ -143,7 +143,8 @@ def test_spread_columns_are_added_to_an_old_table(tmp_path):
                                         "picks.sharp_source", "picks.sharp_taken_at",
                                         "picks.p_sharp",
                                         *(f"predictions.p_{m}_{o}" for m in ("elo", "dc")
-                                          for o in "hda")]
+                                          for o in "hda"),
+                                        "picks.rules_version"]
     assert add_missing_columns(eng) == []
     cols = {c["name"] for c in inspect(eng).get_columns("odds_snapshots")}
     assert {"spread_home", "spread_draw", "spread_away"} <= cols

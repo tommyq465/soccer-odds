@@ -10,7 +10,7 @@ from scipy.optimize import minimize_scalar
 
 from oddsmaker.backtest.metrics import rps
 
-DEFAULT_MIN_EV = 0.03
+DEFAULT_MIN_EV = 0.01  # rules v2 (2026-12-04); v1 was 0.03. config/pricing.yaml is authoritative
 MAX_SHARP_GAP = 0.08  # |p_final - p_sharp| above this is "check news", not a bet
 KELLY_MULTIPLIER = 0.25
 MAX_STAKE = 0.02  # of bankroll

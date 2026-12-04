@@ -10,6 +10,9 @@ import webui
 min_ev = webui.min_ev()
 webui.header("Value bets", f"Prices at legal Indiana sportsbooks that pay at least {min_ev:.0%} "
              "more than our fair odds; most days there are none.")
+note = webui.rules_change_note()
+if note:
+    st.html(webhtml.notice(note))
 fmt = webui.fmt()
 
 board = webui.board()
@@ -63,6 +66,9 @@ if n_held:
 
 # --- every value bet ever made, collapsed until opened ---------------------------------------
 
+RULES_MIN_EV = {r.version: r.min_ev for r in webdata.rules_periods()}
+
+
 def history_table(h: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame({
         "Made (UTC)": [f"{pd.Timestamp(t):%d %b %Y %H:%M}" for t in h["created_at"]],
@@ -80,6 +86,8 @@ def history_table(h: pd.DataFrame) -> pd.DataFrame:
         "Score": [f"{a:.0f}–{b:.0f}" if pd.notna(a) and pd.notna(b) else "–"
                   for a, b in zip(h["home_goals"], h["away_goals"], strict=True)],
         "Result": h["result"].fillna("pending"),
+        "Rules": [f"{v} · {RULES_MIN_EV[v]:.0%}" if v in RULES_MIN_EV else v
+                  for v in h["rules_version"]],
     })
 
 
@@ -91,7 +99,9 @@ with st.expander(f"All past value bets ({len(history)})"):
         webui.table(history_table(history),
                     {"Price": webui.ODDS, "Fair": webui.ODDS, "Edge": webui.PCT,
                      "Closing price": webui.ODDS, "CLV": webui.PCT, "Result": webui.RESULT},
-                    fmt, pinned="Made (UTC)")
+                    fmt, pinned="Made (UTC)",
+                    help={"Rules": "The pricing rules the bet was made under: the minimum edge "
+                                   "at the time"})
         st.caption("Every value bet we have published, newest first, each match and outcome "
                    "once (the first time it qualified, at that price). Edge is from when it "
                    "was made; CLV compares that price with the closing sharp line.")

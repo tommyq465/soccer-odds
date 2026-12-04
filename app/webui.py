@@ -112,8 +112,10 @@ def board() -> webdata.Board:
 
 
 @st.cache_data(ttl=CACHE_TTL, show_spinner="Loading the track record...")
-def track_record() -> webdata.TrackRecord:
-    return webdata.load_track_record(engine())
+def track_record(rules: str | None = None, since: datetime | None = None) -> webdata.TrackRecord:
+    """Live picks under one pricing rules version (None: all) made since ``since`` (default:
+    the first freeze)."""
+    return webdata.load_track_record(engine(), since or webdata.FREEZE, rules)
 
 
 @st.cache_data(ttl=CACHE_TTL, show_spinner="Loading past value bets...")
@@ -138,6 +140,23 @@ def cost_text(v: float | None) -> str:
 @st.cache_data(ttl=3600)
 def min_ev() -> float:
     return float(load_pricing_params().min_ev)
+
+
+def day(d) -> str:
+    """'4 Dec 2026' (no leading zero)."""
+    return f"{d.day} {d:%b %Y}"
+
+
+def rules_change_note() -> str | None:
+    """One line on the latest change of the value-bet threshold (rules versions in
+    config/pricing.yaml), or None while there has only been one version."""
+    periods = webdata.rules_periods()
+    if len(periods) < 2:
+        return None
+    old, new = periods[-2], periods[-1]
+    return (f"The value-bet threshold changed from {old.min_ev:.0%} to {new.min_ev:.0%} on "
+            f"{day(new.frozen_at)}. Smaller edges are less certain: a {new.min_ev:.0%} edge is "
+            "close to the error in our own fair odds, so more of these bets will be noise.")
 
 
 @st.cache_data(ttl=3600)

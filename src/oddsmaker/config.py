@@ -94,7 +94,7 @@ class Settings(BaseModel):
     groq_fallback_model: str = "openai/gpt-oss-20b"
     # Not used for pricing: config/pricing.yaml's fitted min_ev is authoritative (pricing rules
     # frozen 2026-11-16; user decision 2026-11-19). price_upcoming warns when this differs.
-    min_ev: float = 0.03
+    min_ev: float = 0.01
 
 
 def normalize_database_url(url: str) -> str:

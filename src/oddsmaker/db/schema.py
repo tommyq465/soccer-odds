@@ -25,6 +25,7 @@ ADDED_COLUMNS = (
     ("injuries", "source"),
     # Component model probabilities, display only (user-approved 2026-11-28)
     *(("predictions", f"p_{m}_{o}") for m in ("elo", "dc") for o in "hda"),
+    ("picks", "rules_version"),  # pricing rules version v1/v2 (user-approved 2026-12-04)
 )
 
 

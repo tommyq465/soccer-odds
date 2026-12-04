@@ -80,8 +80,8 @@ flowchart LR
 
 - **Pricing** (`jobs/price_upcoming.py`): devig the sharp price with Shin's method, blend
   p_final = w·p_model + (1−w)·p_sharp with the frozen w = 0, then compute EV = p_final × book price − 1.
-  A value bet needs EV ≥ 3%, a sharp price taken within 2 hours of the book price, and no key-player news
-  since that sharp price (a news hold). Stake: quarter Kelly, capped at 2% of bankroll.
+  A value bet needs EV ≥ 1% (pricing rules v2 since 2026-12-04; v1 used 3%), a sharp price taken within
+  2 hours of the book price, and no key-player news since that sharp price (a news hold). Stake: quarter Kelly, capped at 2% of bankroll.
 - **The website never calls an external API.** It reads only the database, through a SELECT-only role.
 - History is append-only: predictions and odds snapshots are never overwritten. Each row stores
   `created_at` and `model_version`.
@@ -242,7 +242,7 @@ Measured 2026-11-28 21:36 UTC ([reports/live_2026-11-28.md](reports/live_2026-11
 started pricing on 2026-11-19.
 
 - **Picks: 0. News holds: 0. Settled results, ROI and CLV: none.** Not one value bet has qualified yet.
-  With w = 0 a pick needs one of seven US books to be at least 3% above a devigged sharp price taken
+  With w = 0 a pick needed (under rules v1) one of seven US books to be at least 3% above a devigged sharp price taken
   within 2 hours of it. That is expected to be rare, but 0 so far is a fact, not yet evidence.
 - 314 predictions for 107 matches. 13 of those matches had a result at query time (last pre-kickoff
   price from Kalshi): RPS 0.2495, log loss 1.1505, Brier 0.6963. With n = 13 that says nothing yet.

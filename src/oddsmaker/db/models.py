@@ -264,6 +264,9 @@ class Pick(Base):
     closing_price: Mapped[float | None] = mapped_column(Float)
     clv: Mapped[float | None] = mapped_column(Float)
     result: Mapped[str | None] = mapped_column(String(8))  # win | loss | void
+    # The pricing rules version that made this pick (config/pricing.yaml rules_version: v1 = MIN_EV
+    # 3%, v2 = 1%). Added 2026-12-04 (user-approved); NULL on older rows, which are v1.
+    rules_version: Mapped[str | None] = mapped_column(String(16))
 
 
 class PickExplanation(Base):

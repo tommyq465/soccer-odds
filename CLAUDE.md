@@ -94,7 +94,8 @@ tests/  reports/  docs/  .github/workflows/
   sharp_source, sharp_taken_at, p_elo_h/d/a, p_dc_h/d/a)`; p_elo/p_dc are the components averaged into
   p_model, nullable (NULL before 2026-11-28), display only, never inputs (approved 2026-11-28)
 - `picks(id, prediction_id, outcome, bookmaker, price, ev, stake_frac, sharp_source, sharp_taken_at, p_sharp,
-  closing_price, clv, result)` (the sharp price that judged the pick)
+  closing_price, clv, result, rules_version)` (the sharp price that judged the pick; rules_version v1/v2,
+  NULL on picks before 2026-12-04 = v1, approved 2026-12-04)
 - `my_bets(id, viewer, match_id, outcome, bookmaker, price, stake, placed_at, created_at, updated_at)`: the
   owner's own bets, the one table the site writes (approved 2026-11-30); edits and deletes allowed; viewer =
   "owner" for now; fair odds, edge, CLV, result and profit are derived on read (`pricing/my_bets.py`), never stored
@@ -110,7 +111,8 @@ tests/  reports/  docs/  .github/workflows/
 - Fair American odds: if p >= 0.5, -100*p/(1-p); otherwise +100*(1-p)/p.
 - Blend: p_final = w*p_model + (1-w)*p_sharp, with w fit on past seasons by minimizing RPS.
   p_sharp = devigged Pinnacle, falling back to the Kalshi midpoint when Pinnacle is missing.
-- EV = p_final*decimal - 1. Value bet when EV >= `MIN_EV` (default 0.03) and |p_final - p_sharp| <= 0.08.
+- EV = p_final*decimal - 1. Value bet when EV >= `MIN_EV` (0.01 since rules v2; 0.03 in v1) and
+  |p_final - p_sharp| <= 0.08.
   Larger gaps are flagged "check news", not bet.
 - For value-bet decisions a sharp price may judge a book price only if taken within 2 h of it (Pinnacle,
   else a Kalshi midpoint within 2 h with spreads <= 6c, else no pick). Fair odds for display use the latest
@@ -120,6 +122,9 @@ tests/  reports/  docs/  .github/workflows/
   match (status change, or a key player left out of a confirmed lineup) is held until a newer sharp price
   judges it. Holds only remove bets (`pricing/news_hold.py`).
 - MIN_EV: `config/pricing.yaml` is authoritative (frozen); `.env` `MIN_EV` is ignored with a warning.
+- Pricing rules versions (user decision 2026-12-04): v1 = MIN_EV 3%, frozen 2026-11-16; v2 = MIN_EV 1%,
+  frozen 2026-12-04. Nothing else differs. Every new pick stores `picks.rules_version` (NULL = v1). The
+  Track record counts each version's own picks from its own freeze date; never re-score old picks.
 - Stake = 0.25 * Kelly, where Kelly = (b*p - (1-p))/b and b = decimal - 1. Cap at 2% of bankroll.
 - Metrics: RPS (primary), log loss, Brier, calibration, CLV.
 

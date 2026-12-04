@@ -1,4 +1,6 @@
-"""Track record: live picks since the pricing rules were frozen (2026-11-16)."""
+"""Track record: live picks per pricing rules version. v1 (MIN_EV 3%) was frozen 2026-11-16, v2
+(1%) on 2026-12-04 (user decision); each version counts only its own picks, from its own freeze
+date, and earlier versions keep their own section, never re-scored at a newer threshold."""
 
 import altair as alt
 import pandas as pd
@@ -8,31 +10,52 @@ import webdata
 import webhtml
 import webui
 
-webui.header("Track record", "Live picks since the pricing rules were frozen on "
-             f"{webdata.FREEZE:%d %b %Y}: real, out-of-sample results, each match and outcome "
-             "counted once. The historical backtest is kept separate.")
-tr = webui.track_record()
+periods = webdata.rules_periods()
+cur, older = periods[-1], periods[:-1]
+webui.header("Track record", f"Live value bets under the current pricing rules ({cur.version}, an "
+             f"edge of at least {cur.min_ev:.0%}), counted from {webui.day(cur.frozen_at)} "
+             "when they were frozen: real, out-of-sample results, each match and outcome "
+             "counted once. Earlier rules keep their own section below; the historical backtest "
+             "is kept separate.")
+note = webui.rules_change_note()
+if note:
+    st.html(webhtml.notice(note))
+tr = webui.track_record(cur.version, cur.start)
 
-clv_help = (f"{tr.clv_n} of {tr.made} picks have a closing line. A pick made at the last pull "
-            "before kickoff has no later price to compare with, so it has no CLV.")
-if tr.beat_close is not None:
-    clv_help += (f" Our price beat the book's own closing price on {tr.beat_close:.0%} of "
-                 f"{tr.beat_close_n} settled picks.")
-st.html(webhtml.tiles([
-    webhtml.Tile("Picks made", str(tr.made), f"{tr.pending} pending, {tr.voids} void",
-                 sub=f"{tr.pending} pending · {tr.voids} void"),
-    webhtml.Tile("Settled (W–L)", f"{tr.wins}–{tr.settled - tr.wins}", "wins–losses"),
-    webhtml.Tile("ROI, flat stakes", webui.pct(tr.flat_roi), f"over {tr.settled} settled picks"),
-    webhtml.Tile("ROI, quarter-Kelly", webui.pct(tr.kelly_roi),
-                 f"stake-weighted, over {tr.settled} settled picks"),
-    webhtml.Tile("Average CLV", webui.pct(tr.clv_mean), clv_help,
-                 negative=tr.clv_mean is not None and pd.notna(tr.clv_mean)
-                 and round(tr.clv_mean * 100, 1) < 0,
-                 sub=f"{tr.clv_n} of {tr.made} with a closing line"),
-]))
-if tr.settled < webdata.SMALL_SAMPLE:
-    st.caption(f"Small sample: {tr.settled} settled pick(s). Below {webdata.SMALL_SAMPLE}, ROI "
-               "is mostly luck; CLV is the steadier signal.")
+
+def period_label(r) -> str:
+    if r.ended_at is None:
+        return f"Rules {r.version} · {r.min_ev:.0%} edge · since {webui.day(r.frozen_at)}"
+    end = f"{webui.day(r.frozen_at)} – {webui.day(r.ended_at)}"
+    return f"Rules {r.version} · {r.min_ev:.0%} edge · {end}"
+
+
+def record_tiles(t: webdata.TrackRecord) -> None:
+    clv_help = (f"{t.clv_n} of {t.made} picks have a closing line. A pick made at the last pull "
+                "before kickoff has no later price to compare with, so it has no CLV.")
+    if t.beat_close is not None:
+        clv_help += (f" Our price beat the book's own closing price on {t.beat_close:.0%} of "
+                     f"{t.beat_close_n} settled picks.")
+    st.html(webhtml.tiles([
+        webhtml.Tile("Picks made", str(t.made), f"{t.pending} pending, {t.voids} void",
+                     sub=f"{t.pending} pending · {t.voids} void"),
+        webhtml.Tile("Settled (W–L)", f"{t.wins}–{t.settled - t.wins}", "wins–losses"),
+        webhtml.Tile("ROI, flat stakes", webui.pct(t.flat_roi),
+                     f"over {t.settled} settled picks"),
+        webhtml.Tile("ROI, quarter-Kelly", webui.pct(t.kelly_roi),
+                     f"stake-weighted, over {t.settled} settled picks"),
+        webhtml.Tile("Average CLV", webui.pct(t.clv_mean), clv_help,
+                     negative=t.clv_mean is not None and pd.notna(t.clv_mean)
+                     and round(t.clv_mean * 100, 1) < 0,
+                     sub=f"{t.clv_n} of {t.made} with a closing line"),
+    ]))
+    if t.settled < webdata.SMALL_SAMPLE:
+        st.caption(f"Small sample: {t.settled} settled pick(s). Below {webdata.SMALL_SAMPLE}, "
+                   "ROI is mostly luck; CLV is the steadier signal.")
+
+
+st.html(webhtml.label(period_label(cur)))
+record_tiles(tr)
 
 
 BAND = 0.05  # the faint "well calibrated" band: within 5 points of the diagonal
@@ -76,26 +99,30 @@ st.caption("Things we price at 40% should happen about 40% of the time: the lime
            "cases; hover one for its numbers.")
 left, right = st.columns(2, gap="large")
 with left, st.container(key="of_cal_picks"):
-    st.html(webhtml.label(f"Value bets · {tr.settled} settled"))
+    st.html(webhtml.label(f"Value bets ({cur.version}) · {tr.settled} settled"))
     if tr.pick_calibration.empty:
         st.html(webhtml.empty("No settled value bets yet", "Dots appear once picks settle."))
     else:
         calibration_chart(tr.pick_calibration)
 with right, st.container(key="of_cal_fair"):
-    st.html(webhtml.label(f"All fair odds · {tr.fair_matches} finished matches, 3 outcomes each"))
+    st.html(webhtml.label(f"All fair odds · {tr.fair_matches} finished matches, 3 outcomes each",
+                          "Every finished match since the first freeze "
+                          f"({webui.day(webdata.FREEZE)}): fair odds do not depend on the "
+                          "value-bet threshold"))
     if tr.fair_calibration.empty:
         st.html(webhtml.empty("No finished matches yet",
                               "None with a prediction since the freeze."))
     else:
         calibration_chart(tr.fair_calibration)
 
-webui.section("Settled picks")
-fmt = webui.fmt()
-s = tr.picks[tr.picks["result"].isin(("win", "loss", "void"))] if not tr.picks.empty \
-    else tr.picks
-if s.empty:
-    st.html(webhtml.empty("None yet", "Settled picks appear here after their matches finish."))
-else:
+def settled_table(t: webdata.TrackRecord) -> None:
+    s = t.picks
+    if not s.empty:
+        s = s[s["result"].isin(("win", "loss", "void"))]
+    if s.empty:
+        st.html(webhtml.empty("None yet",
+                              "Settled picks appear here after their matches finish."))
+        return
     s = s.sort_values("kickoff_utc", ascending=False)
     table = pd.DataFrame({
         "Kickoff": s["kickoff_utc"].map(webui.kickoff),
@@ -115,3 +142,19 @@ else:
                 help={"Closing price": "The same book's price at our last pull before kickoff",
                       "Edge": "Our fair probability × the price − 1, when the pick was made",
                       "CLV": "Price × closing fair probability − 1"})
+
+
+fmt = webui.fmt()
+webui.section("Settled picks")
+settled_table(tr)
+
+# Earlier rules versions, newest first: their own picks as they were made, never re-scored at
+# the current threshold.
+for r in reversed(older):
+    webui.section(period_label(r))
+    st.caption(f"Value bets made while the threshold was {r.min_ev:.0%}, kept as they were: "
+               f"counted from {webui.day(r.frozen_at)}, each match and outcome once, and not "
+               f"re-scored at {cur.min_ev:.0%}.")
+    old = webui.track_record(r.version, r.start)
+    record_tiles(old)
+    settled_table(old)

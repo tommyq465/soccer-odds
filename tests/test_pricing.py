@@ -210,7 +210,10 @@ def test_fit_blend_weight():
 
 
 def test_classify_value_rule():
-    c = val.classify_value
+    """The rule at the v1 threshold (3%); tests/test_rules_versions.py covers v2's 1%."""
+    def c(ev, p_final, p_sharp, min_ev=0.03, **kw):
+        return val.classify_value(ev, p_final, p_sharp, min_ev=min_ev, **kw)
+
     assert c(0.05, 0.50, 0.45) == "bet"
     assert c(0.03, 0.50, 0.45) == "bet"  # EV exactly at MIN_EV
     assert c(0.029, 0.50, 0.45) == "no_bet"

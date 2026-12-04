@@ -11,6 +11,9 @@ Deferred items. Check this file at the start of every phase.
 - Live results on matches after 2026-11-16 are the true out-of-sample test. Keep them separate from the
   backtest in every report. Details: "Rules frozen" in `reports/pricing_notes.md`. Ask the user before
   any exception and record it there.
+- **Rules v2 (user decision 2026-12-04):** MIN_EV 1%, frozen 2026-12-04; everything else as v1. v1 (3%) stays
+  frozen history from 2026-11-16: its picks keep their own Track record section and are never re-scored.
+  Picks store `rules_version`. 1% backtest: `reports/pricing_v2_1pct.md` (next to the 3% `reports/pricing.md`).
 
 ## Done in Phase 1
 - [x] **Enforce append-only history.** `src/oddsmaker/db/append_only.py` has insert-only helpers plus a global

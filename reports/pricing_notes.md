@@ -109,6 +109,29 @@ sharp snapshot (Pinnacle, then Kalshi; Shin devig) taken after the pick's predic
 kickoff, not against football-data.co.uk's closing columns. A pick made at the final pre-kickoff pull has no
 later snapshot, so its CLV stays empty. Report live CLV with its coverage, separately from the backtest.
 
+## Rules v2 (2026-12-04): MIN_EV 1%
+
+- **User decision, 2026-12-04:** lower the value-bet threshold from 3% to 1% as a new version of the
+  frozen rules. v1 = MIN_EV 3%, frozen 2026-11-16. v2 = MIN_EV 1%, frozen 2026-12-04 (UTC). Nothing else
+  changes: Shin devig, Pinnacle then Kalshi, w = 0, the 2-hour sharp-price limit, news holds, the 0.08 gap,
+  the best Indiana price, quarter Kelly with the 2% cap.
+- **This is not a fitted choice.** The frozen selection rule on the training seasons keeps 3% (1% made the
+  most training profit but its advantage was not clear of zero), and 1% was chosen after the 3% report's
+  test-season results, including its "Other thresholds" table, had been seen. So the test-season numbers at
+  1% are not a clean out-of-sample estimate. The honest test of v2 is its live Track record from 2026-12-04.
+- **Backtest at 1%** ([pricing_v2_1pct.md](pricing_v2_1pct.md); the 3% report [pricing.md](pricing.md) is
+  unchanged), 2024/25 onward:
+  best price across books 1,124 bets, flat-stake ROI −1.8% (95% CI −11.2% to +8.4%), CLV vs fair close
+  +2.2% (+1.7% to +2.9%); Bet365 only 74 bets, ROI −6.7% (−49.5% to +41.1%), CLV −1.9% (−4.6% to +1.1%).
+  Neither ROI can be told apart from zero. Compared with 3%: about 2.9× as many bets with a smaller CLV per
+  bet (+2.2% against +3.7% at the best price).
+- **Why smaller edges are less certain:** a 1% edge is about the size of the error in removing a bookmaker's
+  margin, and the judging sharp price can be up to 2 hours old, so more 1% bets are noise.
+- **History is kept:** every new pick stores `picks.rules_version` (NULL on older rows = v1). The Track record
+  counts v2 picks only from 2026-12-04 and keeps the v1 picks (2026-11-16 onward, at 3%) in their own
+  section, as made. Old matches are never re-scored at 1%. `config/pricing.yaml` records both versions
+  (`rules_history`), and a refit of w keeps the user-set rules keys.
+
 ## Leakage audit
 
 The `leakage-auditor` subagent reviewed the pricing backtest twice on 2026-11-16, before and after the

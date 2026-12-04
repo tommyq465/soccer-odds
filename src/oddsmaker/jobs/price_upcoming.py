@@ -2,7 +2,8 @@
 
 Run: python -m oddsmaker.jobs.price_upcoming [--days 10] [--leagues EPL ..] [--dry-run]
 
-Pricing rules are frozen (docs/TODO.md, 2026-11-16) and come from config/pricing.yaml:
+Pricing rules are frozen (docs/TODO.md; v1 2026-11-16, v2 = MIN_EV 1% 2026-12-04) and come from
+config/pricing.yaml:
 - p_model: config `p_model` (elo_dc_avg = mean of Elo and Dixon-Coles goals), fit per league on
   finished matches before now.
 - p_sharp: devigged (config `devig`, Shin) Pinnacle from The Odds API; when Pinnacle is missing,
@@ -26,7 +27,8 @@ Pricing rules are frozen (docs/TODO.md, 2026-11-16) and come from config/pricing
   or omission from a confirmed lineup) becomes 'news_hold' instead: no pick, and a news_holds
   row records why. It stands again once a newer sharp price judges it. Holds only remove bets.
 - MIN_EV comes from config/pricing.yaml (user decision 2026-11-19); a different MIN_EV in .env
-  is ignored with a warning.
+  is ignored with a warning. Rules versions (user decision 2026-12-04): v1 = 3% (frozen
+  2026-11-16), v2 = 1% (frozen 2026-12-04); each pick stores its rules_version.
 - The Elo and Dixon-Coles probabilities averaged into p_model are stored too (p_elo_*, p_dc_*,
   user-approved 2026-11-28) for the site's "Why this price"; they are not inputs to anything.
 - Appended to predictions (append-only) with model_version and created_at; each 'bet' outcome
@@ -59,7 +61,7 @@ from oddsmaker.features.live import (
 from oddsmaker.ingest.odds_api import load_bookmakers
 from oddsmaker.pricing import news_hold
 from oddsmaker.pricing.odds import decimal_to_american, fair_american, format_american
-from oddsmaker.pricing.params import load_pricing_params
+from oddsmaker.pricing.params import LEGACY_RULES_VERSION, load_pricing_params
 from oddsmaker.pricing.value import (
     BET,
     classify_value,
@@ -87,9 +89,12 @@ def w_from_version(version: str) -> float:
 
 
 def model_version(params, versions: dict[str, str]) -> str:
-    """Includes w, so a refit weight starts a new version instead of being skipped as unchanged."""
+    """Includes w, so a refit weight starts a new version instead of being skipped as unchanged,
+    and the pricing rules version (v2 onward), so a new MIN_EV re-prices every match at once.
+    The ':w=' part stays last (w_from_version)."""
     parts = "+".join(versions[c] for c in sorted(versions))
-    return f"{params.model_version}:{params.p_model}({parts}):w={params.w:g}"
+    rules = "" if params.rules_version == LEGACY_RULES_VERSION else f":rules={params.rules_version}"
+    return f"{params.model_version}:{params.p_model}({parts}){rules}:w={params.w:g}"
 
 
 NO_FRESH_SHARP = "no_fresh_sharp"
@@ -296,7 +301,7 @@ def run(days: int = 10, leagues: list[str] | None = None, dry_run: bool = False,
                         price=float(r[f"price_{o}"]), ev=float(r[f"ev_{o}"]),
                         stake_frac=float(r[f"stake_{o}"]), sharp_source=r[f"dsrc_{o}"],
                         sharp_taken_at=pd.Timestamp(r[f"dtaken_{o}"]).to_pydatetime(),
-                        p_sharp=float(r[f"dps_{o}"])))
+                        p_sharp=float(r[f"dps_{o}"]), rules_version=params.rules_version))
                 elif r[f"flag_{o}"] == "check_news":
                     stats["check_news"] += 1
                 elif r[f"flag_{o}"] == NO_FRESH_SHARP:
@@ -312,7 +317,7 @@ def run(days: int = 10, leagues: list[str] | None = None, dry_run: bool = False,
                                                                 held_sharp, now)
             stats["holds_released"] = news_hold.release_holds(s, now, bookmakers.sharp)
     print(f"{'[dry-run] ' if dry_run else ''}price_upcoming ({version}, w={params.w}, "
-          f"min_ev={params.min_ev}): {dict(stats)}")
+          f"min_ev={params.min_ev}, rules {params.rules_version}): {dict(stats)}")
     return dict(stats)
 
 

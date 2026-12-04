@@ -40,10 +40,11 @@ from oddsmaker.db.models import (
 from oddsmaker.jobs.validate import DEFAULT_OVERROUND, OVERROUND_BOUNDS
 from oddsmaker.players import normalize_name, same_player
 from oddsmaker.pricing import cost, my_bets
+from oddsmaker.pricing.params import LEGACY_RULES_VERSION, RulesVersion, load_pricing_params
 
 OUTCOMES = ("H", "D", "A")
 SIDES = ("home", "draw", "away")
-FREEZE = datetime(2026, 11, 16, tzinfo=UTC)  # pricing rules frozen; live results count from here
+FREEZE = datetime(2026, 11, 16, tzinfo=UTC)  # pricing rules v1 frozen; live results count from here
 HORIZON_DAYS = 10  # matches shown: kickoffs in the next 10 days (the pricing job's window)
 # Team-news and ESPN rows are written only when something changes and never say "back fit" when
 # a player simply drops out of the news, so older rows are not shown as current. FPL writes an
@@ -79,6 +80,14 @@ def load_credits(root: Path = REPO_ROOT) -> dict[str, tuple[str, str]]:
         key = "espn" if s.get("kind") == "espn_injuries" else "team_news"
         out[key] = (s["credit_name"], s["credit_url"])
     return out
+
+
+def _columns(conn, model) -> list:
+    """The model's columns that exist in the database. The read-only site cannot add columns,
+    so a column added later (e.g. picks.rules_version, 2026-12-04) is simply skipped until a
+    job's create_all has added it."""
+    have = {c["name"] for c in inspect(conn).get_columns(model.__tablename__)}
+    return [c for c in model.__table__.c if c.name in have]
 
 
 def _frame(conn, stmt) -> pd.DataFrame:
@@ -159,7 +168,8 @@ def load_board(engine: Engine, now: datetime | None = None, days: int = HORIZON_
         latest = (preds.sort_values(["created_at", "id"]).groupby("match_id").tail(1)
                   .set_index("match_id")) if not preds.empty else preds
         latest_ids = [int(i) for i in latest["id"]] if not latest.empty else []
-        picks = _frame(conn, select(Pick.__table__).where(Pick.prediction_id.in_(latest_ids)))
+        picks = _frame(conn, select(*_columns(conn, Pick)).where(
+            Pick.prediction_id.in_(latest_ids)))
         # pick_explanations is created by the first weekly review run (the read-only site
         # cannot create it); until then there are simply no explanations.
         expl = pd.DataFrame(columns=["pick_id", "sentence", "created_at"])
@@ -765,6 +775,15 @@ def injuries_as_of(injuries: pd.DataFrame, team_id: str, cutoff: datetime,
 
 # --- track record ----------------------------------------------------------------------------
 
+def rules_periods() -> tuple[RulesVersion, ...]:
+    """The pricing rules versions, oldest first (config/pricing.yaml rules_history): v1 = MIN_EV
+    3% from 2026-11-16, v2 = 1% from 2026-12-04. Only MIN_EV differs."""
+    params = load_pricing_params()
+    if params.rules_history:
+        return tuple(params.rules_history)
+    return (params.current_rules,)
+
+
 @dataclass
 class TrackRecord:
     picks: pd.DataFrame  # one row per distinct (match, outcome) pick made since the freeze
@@ -782,6 +801,7 @@ class TrackRecord:
     pick_calibration: pd.DataFrame
     fair_calibration: pd.DataFrame
     fair_matches: int
+    rules: str | None = None  # the pricing rules version these picks were made under (None: all)
 
 
 def calibration(p: np.ndarray, y: np.ndarray, width: float = 0.1) -> pd.DataFrame:
@@ -800,15 +820,19 @@ def calibration(p: np.ndarray, y: np.ndarray, width: float = 0.1) -> pd.DataFram
     return pd.DataFrame(rows, columns=cols)
 
 
-def _load_picks(conn, since: datetime | None, until: datetime | None = None) -> pd.DataFrame:
+def _load_picks(conn, since: datetime | None, until: datetime | None = None,
+                rules: str | None = None) -> pd.DataFrame:
     """Value bets made from ``since`` to before ``until`` (None: no limit), the earliest pick of
     each match + outcome only (later ticks repeat the same bet), with match, pick and p_fair
-    added."""
+    added. ``rules``: only picks made under that pricing rules version (picks.rules_version;
+    NULL, or a database without the column yet, is v1)."""
     names = dict(conn.execute(select(Team.id, Team.name)).all())
+    has_rules = any(c.name == "rules_version" for c in _columns(conn, Pick))
     q = (select(Pick.id, Pick.outcome, Pick.bookmaker, Pick.price, Pick.ev, Pick.stake_frac,
                 Pick.closing_price, Pick.clv, Pick.result, Prediction.match_id,
                 Prediction.created_at, Match.league, Match.kickoff_utc, Match.home_id,
-                Match.away_id, Match.home_goals, Match.away_goals)
+                Match.away_id, Match.home_goals, Match.away_goals,
+                *([Pick.rules_version] if has_rules else []))
          .join(Prediction, Pick.prediction_id == Prediction.id)
          .join(Match, Match.id == Prediction.match_id))
     if since is not None:
@@ -816,6 +840,11 @@ def _load_picks(conn, since: datetime | None, until: datetime | None = None) -> 
     if until is not None:
         q = q.where(Prediction.created_at < until)
     picks = _frame(conn, q)
+    if "rules_version" not in picks.columns:
+        picks["rules_version"] = LEGACY_RULES_VERSION
+    picks["rules_version"] = picks["rules_version"].fillna(LEGACY_RULES_VERSION)
+    if rules is not None:
+        picks = picks[picks["rules_version"] == rules].reset_index(drop=True)
     if picks.empty:
         return picks
     picks = (picks.sort_values(["created_at", "id"])
@@ -831,24 +860,30 @@ def _load_picks(conn, since: datetime | None, until: datetime | None = None) -> 
 
 
 def load_pick_history(engine: Engine) -> pd.DataFrame:
-    """Every value bet ever made (the Value bets page's history), newest first. Picks before
-    and after the freeze are deduplicated separately, so each Track record pick is listed at
-    the same price as there."""
+    """Every value bet ever made (the Value bets page's history), newest first, with the rules
+    version it was made under. Picks before the freeze and each rules version's picks are
+    deduplicated separately, so each Track record pick is listed at the same price as there."""
     with engine.connect() as conn:
-        before, after = _load_picks(conn, None, FREEZE), _load_picks(conn, FREEZE)
-    parts = [x for x in (before, after) if not x.empty]
+        groups = [_load_picks(conn, None, FREEZE)]
+        for r in rules_periods():
+            groups.append(_load_picks(conn, max(r.start, FREEZE), rules=r.version))
+    parts = [x for x in groups if not x.empty]
     if not parts:
-        return after
+        return groups[-1]
     picks = pd.concat(parts, ignore_index=True)
     return picks.sort_values(["created_at", "id"], ascending=False, ignore_index=True)
 
 
-def load_track_record(engine: Engine, since: datetime = FREEZE) -> TrackRecord:
+def load_track_record(engine: Engine, since: datetime = FREEZE, rules: str | None = None,
+                      fair_since: datetime = FREEZE) -> TrackRecord:
+    """Live picks made since ``since`` (under the ``rules`` version only, when given). The fair
+    odds calibration does not depend on the value-bet threshold, so it always counts every
+    finished match since ``fair_since`` (the first freeze)."""
     with engine.connect() as conn:
-        picks = _load_picks(conn, since)
+        picks = _load_picks(conn, since, rules=rules)
         fm = _frame(conn, select(Match.id, Match.kickoff_utc, Match.home_goals,
                                  Match.away_goals).where(
-            Match.status == "finished", Match.kickoff_utc >= since,
+            Match.status == "finished", Match.kickoff_utc >= fair_since,
             Match.home_goals.is_not(None)))
         fp = _frame(conn, select(Prediction.match_id, Prediction.created_at, Prediction.id,
                                  Prediction.p_final_h, Prediction.p_final_d,
@@ -874,7 +909,7 @@ def load_track_record(engine: Engine, since: datetime = FREEZE) -> TrackRecord:
         clv_mean=float(clv.mean()) if len(clv) else None, clv_n=len(clv),
         beat_close=float((bc["price"] > bc["closing_price"]).mean()) if len(bc) else None,
         beat_close_n=len(bc), pick_calibration=pick_cal, fair_calibration=fair_cal,
-        fair_matches=n_fair)
+        fair_matches=n_fair, rules=rules)
 
 
 def _fair_calibration(fm: pd.DataFrame, fp: pd.DataFrame) -> tuple[pd.DataFrame, int]:

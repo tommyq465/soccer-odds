@@ -55,7 +55,7 @@ LALIGA:
   huesca: {name: Huesca, fdcouk: Huesca}
   las-palmas: {name: Las Palmas, fdcouk: Las Palmas}
   leganes: {name: Leganes, fdcouk: Leganes}
-  levante: {name: Levante, fdcouk: Levante, fdorg: Levante UD, espn: Levante, odds_api: Levante, kalshi: Levante}
+  levante: {name: Levante, fdcouk: Levante, fdorg: Levante UD, espn: Levante, odds_api: Levante, kalshi: [Levante, Levante UD]}
   malaga: {name: Malaga, fdcouk: Malaga, fdorg: Málaga CF, espn: Málaga, odds_api: Málaga, kalshi: Malaga}
   mallorca: {name: Mallorca, fdcouk: Mallorca}
   osasuna: {name: Osasuna, fdcouk: Osasuna, fdorg: CA Osasuna, espn: Osasuna, odds_api: CA Osasuna, kalshi: Osasuna}
